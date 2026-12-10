@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "1053999447004",
+    "project_id": "voca-aa6ff",
+    "storage_bucket": "voca-aa6ff.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1053999447004:android:e41e589f90f2f5e9d72d19",
+        "android_client_info": {
+          "package_name": "com.aistudio.vocabox.qmrtkx"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "1053999447004-th8jghu6valeao2vckrtnv1fbl8t8q90.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAWd65MFJ71D0kVbH8ShB7ORCOM9Mu-SJc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "1053999447004-th8jghu6valeao2vckrtnv1fbl8t8q90.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

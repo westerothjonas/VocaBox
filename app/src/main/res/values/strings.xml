@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">VocaBox</string>
+    <string name="nav_home">Lernen</string>
+    <string name="nav_quiz">Quiz</string>
+    <string name="nav_account">Konto</string>
+    <string name="cd_study_hero">Illustration eines Lern-Schreibtischs mit Karteikarten</string>
+    <string name="cd_empty_deck">Illustration eines offenen Vokabelhefts</string>
+    <string name="cd_trophy_mastery">Siegerkranz-Symbol für abgeschlossene Lerneinheit</string>
+    <string name="cd_speak_word">Vokabel vorlesen</string>
+    <string name="cd_back">Zurück</string>
+    <string name="cd_add">Hinzufügen</string>
+    <string name="cd_delete">Löschen</string>
+    <string name="cd_edit">Bearbeiten</string>
+    <string name="cd_switch_account">Konto wechseln</string>
+    <string name="cd_toggle_password_visibility">Passwort anzeigen oder verbergen</string>
+    <string name="firebase_pending_title">Konto-Modus (Lokal &amp; Geschützt)</string>
+    <string name="firebase_pending_desc">Deine Anmeldung mit E-Mail und Passwort sowie alle Vokabel-Decks werden sicher lokal auf dem Gerät gespeichert. Für Cloud-Synchronisierung mit E-Mail/Passwort aktiviere den E-Mail-Provider in der Firebase Console.</string>
+</resources>

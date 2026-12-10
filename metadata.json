@@ -1,0 +1,6 @@
+{
+  "name": "VocaBox",
+  "description": "Vokabel-Lern-App mit Google-Anmeldung, Kontoverwaltung, Spaced-Repetition-Lernkarten, Quiz-Modus und Cloud-Synchronisierung.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

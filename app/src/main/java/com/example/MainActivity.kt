@@ -1,0 +1,383 @@
+package com.example
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.Quiz
+import androidx.compose.material.icons.outlined.Style
+import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.Quiz
+import androidx.compose.material.icons.rounded.Style
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.example.ui.screens.DeckDetailScreen
+import com.example.ui.screens.FlashcardStudyScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.OnboardingAccountScreen
+import com.example.ui.screens.ProfileAccountScreen
+import com.example.ui.screens.QuizScreen
+import com.example.ui.state.AppStartupState
+import com.example.ui.state.MainViewModel
+import com.example.ui.state.QuizMode
+import com.example.ui.theme.VokabelBoxTheme
+import kotlinx.coroutines.delay
+
+object AppRoutes {
+    const val HOME = "home"
+    const val QUIZ = "quiz"
+    const val ACCOUNT = "account"
+    const val DECK_DETAIL = "deck/{deckId}"
+    const val STUDY = "study"
+
+    fun deckDetail(deckId: Long) = "deck/$deckId"
+}
+
+private data class TopLevelDestination(
+    val route: String,
+    val labelRes: Int,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String
+)
+
+private val TopLevelDestinations = listOf(
+    TopLevelDestination(
+        route = AppRoutes.HOME,
+        labelRes = R.string.nav_home,
+        selectedIcon = Icons.Rounded.Style,
+        unselectedIcon = Icons.Outlined.Style,
+        testTag = "nav_home_tab"
+    ),
+    TopLevelDestination(
+        route = AppRoutes.QUIZ,
+        labelRes = R.string.nav_quiz,
+        selectedIcon = Icons.Rounded.Quiz,
+        unselectedIcon = Icons.Outlined.Quiz,
+        testTag = "nav_quiz_tab"
+    ),
+    TopLevelDestination(
+        route = AppRoutes.ACCOUNT,
+        labelRes = R.string.nav_account,
+        selectedIcon = Icons.Rounded.AccountCircle,
+        unselectedIcon = Icons.Outlined.AccountCircle,
+        testTag = "nav_account_tab"
+    )
+)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            val viewModel: MainViewModel = viewModel()
+            val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+
+            VokabelBoxTheme(themeMode = themeMode) {
+                VokabelBoxApp(viewModel = viewModel)
+            }
+        }
+    }
+}
+
+@Composable
+fun VokabelBoxApp(viewModel: MainViewModel) {
+    val startupState by viewModel.startupState.collectAsStateWithLifecycle()
+    val authState by viewModel.authState.collectAsStateWithLifecycle()
+    val allAccounts by viewModel.allAccounts.collectAsStateWithLifecycle()
+    val decks by viewModel.decks.collectAsStateWithLifecycle()
+    val allCards by viewModel.allCards.collectAsStateWithLifecycle()
+    val recentSessions by viewModel.recentSessions.collectAsStateWithLifecycle()
+    val studyState by viewModel.studyState.collectAsStateWithLifecycle()
+    val quizState by viewModel.quizState.collectAsStateWithLifecycle()
+    val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+
+    val currentAccount = when (val state = startupState) {
+        AppStartupState.Loading -> {
+            var showIndicator by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) {
+                delay(200)
+                showIndicator = true
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background),
+                contentAlignment = Alignment.Center
+            ) {
+                if (showIndicator) {
+                    CircularProgressIndicator()
+                }
+            }
+            return
+        }
+        AppStartupState.NeedsAccount -> {
+            OnboardingAccountScreen(
+                existingAccounts = allAccounts,
+                authState = authState,
+                onClearAuthError = { viewModel.clearAuthError() },
+                onLoginWithEmail = { email, password ->
+                    viewModel.loginWithEmail(email, password)
+                },
+                onRegisterWithEmail = { name, email, password, confirmPassword, lang, goal, color ->
+                    viewModel.registerWithEmail(
+                        displayName = name,
+                        email = email,
+                        password = password,
+                        confirmPassword = confirmPassword,
+                        targetLanguage = lang,
+                        dailyGoal = goal,
+                        avatarColorIndex = color
+                    )
+                },
+                onSelectLegacyAccount = { id -> viewModel.switchAccount(id) }
+            )
+            return
+        }
+        is AppStartupState.Ready -> state.account
+    }
+
+    val navController = rememberNavController()
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route
+    val showTopLevelNav = currentRoute in TopLevelDestinations.map { it.route }
+
+    val navigateToTopLevel: (String) -> Unit = { route ->
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useNavigationRail = maxWidth >= 600.dp
+
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets.safeDrawing,
+            bottomBar = {
+                if (showTopLevelNav && !useNavigationRail) {
+                    NavigationBar {
+                        TopLevelDestinations.forEach { dest ->
+                            val selected = currentRoute == dest.route
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { navigateToTopLevel(dest.route) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                        contentDescription = stringResource(dest.labelRes)
+                                    )
+                                },
+                                label = { Text(stringResource(dest.labelRes)) },
+                                modifier = Modifier.testTag(dest.testTag)
+                            )
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
+            ) {
+                if (showTopLevelNav && useNavigationRail) {
+                    NavigationRail(
+                        modifier = Modifier.fillMaxHeight()
+                    ) {
+                        TopLevelDestinations.forEach { dest ->
+                            val selected = currentRoute == dest.route
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { navigateToTopLevel(dest.route) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                        contentDescription = stringResource(dest.labelRes)
+                                    )
+                                },
+                                label = { Text(stringResource(dest.labelRes)) },
+                                modifier = Modifier.testTag(dest.testTag)
+                            )
+                        }
+                    }
+                }
+
+                NavHost(
+                    navController = navController,
+                    startDestination = AppRoutes.HOME,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    composable(AppRoutes.HOME) {
+                        HomeScreen(
+                            account = currentAccount,
+                            decks = decks,
+                            onOpenDeck = { deckId ->
+                                navController.navigate(AppRoutes.deckDetail(deckId))
+                            },
+                            onStartDueReview = {
+                                viewModel.startStudySession(
+                                    deckId = null,
+                                    deckTitle = "Heute fällig",
+                                    targetLanguage = currentAccount.targetLanguage
+                                )
+                                navController.navigate(AppRoutes.STUDY)
+                            },
+                            onCreateDeck = { title, desc, lang, colorIdx ->
+                                viewModel.createDeck(title, desc, lang, colorIdx)
+                            },
+                            onOpenAccount = {
+                                navigateToTopLevel(AppRoutes.ACCOUNT)
+                            }
+                        )
+                    }
+
+                    composable(AppRoutes.QUIZ) {
+                        QuizScreen(
+                            decks = decks,
+                            defaultLanguage = currentAccount.targetLanguage,
+                            quizState = quizState,
+                            onStartQuiz = { deckId, title, lang, mode ->
+                                viewModel.startQuiz(deckId, title, lang, mode)
+                            },
+                            onSelectOption = { option -> viewModel.submitMultipleChoice(option) },
+                            onUpdateWrittenAnswer = { text -> viewModel.updateWrittenAnswer(text) },
+                            onSubmitWrittenAnswer = { viewModel.submitWrittenAnswer() },
+                            onNextQuestion = { viewModel.nextQuizQuestion() },
+                            onResetQuiz = { viewModel.resetQuiz() },
+                            onSpeakWord = { word, lang -> viewModel.speakWord(word, lang) }
+                        )
+                    }
+
+                    composable(AppRoutes.ACCOUNT) {
+                        ProfileAccountScreen(
+                            account = currentAccount,
+                            allAccounts = allAccounts,
+                            allCards = allCards,
+                            recentSessions = recentSessions,
+                            themeMode = themeMode,
+                            onSetThemeMode = { mode -> viewModel.setThemeMode(mode) },
+                            onSwitchAccount = { id -> viewModel.switchAccount(id) },
+                            onSwitchAccountWithPassword = { id, password, onResult ->
+                                viewModel.switchAccountWithPassword(id, password, onResult)
+                            },
+                            onOpenNewAccountFlow = { viewModel.signOutToSwitcher() },
+                            onUpdateProfile = { name, lang, goal, color ->
+                                viewModel.updateActiveProfile(name, lang, goal, color)
+                            },
+                            onUpdateCredentials = { email, currentPw, newPw, confirmPw, onResult ->
+                                viewModel.updateAccountCredentials(email, currentPw, newPw, confirmPw, onResult)
+                            },
+                            onDeleteAccount = { viewModel.deleteActiveAccount() }
+                        )
+                    }
+
+                    composable(
+                        route = AppRoutes.DECK_DETAIL,
+                        arguments = listOf(navArgument("deckId") { type = NavType.LongType })
+                    ) { backStackEntry ->
+                        val deckId = backStackEntry.arguments?.getLong("deckId") ?: return@composable
+                        val deck by viewModel.observeDeck(deckId).collectAsStateWithLifecycle(initialValue = null)
+                        val cards by viewModel.observeCardsInDeck(deckId).collectAsStateWithLifecycle(initialValue = emptyList())
+
+                        DeckDetailScreen(
+                            deck = deck,
+                            cards = cards,
+                            onBack = { navController.popBackStack() },
+                            onStartStudy = {
+                                viewModel.startStudySession(
+                                    deckId = deckId,
+                                    deckTitle = deck?.title ?: "Lernrunde",
+                                    targetLanguage = deck?.targetLanguage ?: currentAccount.targetLanguage
+                                )
+                                navController.navigate(AppRoutes.STUDY)
+                            },
+                            onStartQuiz = {
+                                viewModel.startQuiz(
+                                    deckId = deckId,
+                                    deckTitle = deck?.title ?: "Quiz",
+                                    targetLanguage = deck?.targetLanguage ?: currentAccount.targetLanguage,
+                                    mode = QuizMode.MULTIPLE_CHOICE
+                                )
+                                navigateToTopLevel(AppRoutes.QUIZ)
+                            },
+                            onSpeakWord = { word, lang -> viewModel.speakWord(word, lang) },
+                            onSaveCard = { existing, word, translation, phonetic, pos, example, notes ->
+                                viewModel.saveCard(
+                                    existingCard = existing,
+                                    deckId = deckId,
+                                    word = word,
+                                    translation = translation,
+                                    phonetic = phonetic,
+                                    partOfSpeech = pos,
+                                    exampleSentence = example,
+                                    notes = notes
+                                )
+                            },
+                            onDeleteCard = { cardId -> viewModel.deleteCard(cardId) },
+                            onDeleteDeck = {
+                                viewModel.deleteDeck(deckId)
+                                navController.popBackStack()
+                            }
+                        )
+                    }
+
+                    composable(AppRoutes.STUDY) {
+                        FlashcardStudyScreen(
+                            state = studyState,
+                            onBack = { navController.popBackStack() },
+                            onFlipCard = { viewModel.flipStudyCard() },
+                            onRateCard = { rating -> viewModel.rateStudyCard(rating) },
+                            onSpeakWord = { word, lang -> viewModel.speakWord(word, lang) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
