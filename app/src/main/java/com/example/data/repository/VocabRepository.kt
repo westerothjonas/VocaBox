@@ -1,440 +1,620 @@
 package com.example.data.repository
 
-import com.example.data.local.AccountEntity
-import com.example.data.local.DeckEntity
-import com.example.data.local.DeckWithStats
-import com.example.data.local.StudySessionEntity
-import com.example.data.local.UserPreferencesDataStore
-import com.example.data.local.VocabCardEntity
-import com.example.data.local.VocabDao
+import android.content.Context
+import com.example.R
+import com.example.data.model.StudySession
+import com.example.data.model.UserProfile
+import com.example.data.model.VocabCard
+import com.example.data.model.VocabDeck
+import com.example.data.remote.OperationType
+import com.example.data.remote.handleFirestoreError
 import com.example.domain.ReviewRating
 import com.example.domain.SpacedRepetitionEngine
 import com.example.domain.StarterDeckSeeder
-import com.example.ui.theme.ThemeMode
-import com.example.util.PasswordHasher
-import kotlinx.coroutines.Dispatchers
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentReference
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.withContext
-import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+import java.time.LocalDate
 
-sealed interface AuthResult {
-    data class Success(val accountId: Long) : AuthResult
-    data class Error(val message: String) : AuthResult
-}
-
-interface VocabRepository {
-    val activeAccountId: Flow<Long?>
-    val themeMode: Flow<ThemeMode>
-    fun observeAllAccounts(): Flow<List<AccountEntity>>
-    fun observeAccount(accountId: Long): Flow<AccountEntity?>
-    fun observeDecksWithStats(accountId: Long): Flow<List<DeckWithStats>>
-    fun observeDeck(deckId: Long): Flow<DeckEntity?>
-    fun observeCardsInDeck(deckId: Long): Flow<List<VocabCardEntity>>
-    fun observeAllCardsForAccount(accountId: Long): Flow<List<VocabCardEntity>>
-    fun observeRecentSessions(accountId: Long): Flow<List<StudySessionEntity>>
-
-    suspend fun setThemeMode(mode: ThemeMode)
-    suspend fun switchAccount(accountId: Long)
-    suspend fun signOutToSwitcher()
-    suspend fun registerWithEmail(
-        displayName: String,
-        email: String,
-        password: String,
-        targetLanguage: String,
-        dailyGoal: Int,
-        avatarColorIndex: Int,
-        seedStarterDecks: Boolean = true
-    ): AuthResult
-    suspend fun loginWithEmail(
-        email: String,
-        password: String
-    ): AuthResult
-    suspend fun verifyAccountPassword(accountId: Long, password: String): Boolean
-    suspend fun updateAccountCredentials(
-        accountId: Long,
-        email: String,
-        currentPassword: String?,
-        newPassword: String
-    ): AuthResult
-    suspend fun createAccount(
-        displayName: String,
-        handle: String,
-        targetLanguage: String,
-        dailyGoal: Int,
-        avatarColorIndex: Int,
-        seedStarterDecks: Boolean = true
-    ): Long
-    suspend fun updateAccountProfile(
-        accountId: Long,
-        displayName: String,
-        targetLanguage: String,
-        dailyGoal: Int,
-        avatarColorIndex: Int
+class FirestoreVocabRepository(
+    private val db: FirebaseFirestore,
+    private val auth: FirebaseAuth = Firebase.auth
+) {
+    constructor(context: Context) : this(
+        FirebaseFirestore.getInstance(
+            context.applicationContext.getString(R.string.firestore_database_id)
+        )
     )
-    suspend fun deleteAccount(accountId: Long)
+
+    private fun requireUserId(): String {
+        return auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("Nutzer muss mit Google angemeldet sein.")
+    }
+
+    private fun userDoc(uid: String) = db.collection("users").document(uid)
+    private fun decksCol(uid: String) = userDoc(uid).collection("decks")
+    private fun cardsCol(uid: String) = userDoc(uid).collection("cards")
+    private fun sessionsCol(uid: String) = userDoc(uid).collection("sessions")
+
+    fun observeProfile(uid: String): Flow<UserProfile?> = flow {
+        if (uid.isBlank() || auth.currentUser?.uid != uid) {
+            emit(null)
+            return@flow
+        }
+        val path = "users/$uid"
+        emitAll(
+            userDoc(uid)
+                .snapshots()
+                .map { snapshot ->
+                    if (snapshot.exists()) {
+                        snapshot.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    } else {
+                        null
+                    }
+                }
+                .catch { error ->
+                    handleFlowError(error, OperationType.GET, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    fun observeDecks(uid: String): Flow<List<VocabDeck>> = flow {
+        if (uid.isBlank() || auth.currentUser?.uid != uid) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "users/$uid/decks"
+        emitAll(
+            decksCol(uid)
+                .orderBy("createdAt", Query.Direction.ASCENDING)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(VocabDeck::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    handleFlowError(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    fun observeDeck(uid: String, deckId: String): Flow<VocabDeck?> = flow {
+        if (uid.isBlank() || deckId.isBlank() || auth.currentUser?.uid != uid) {
+            emit(null)
+            return@flow
+        }
+        val path = "users/$uid/decks/$deckId"
+        emitAll(
+            decksCol(uid).document(deckId)
+                .snapshots()
+                .map { snapshot ->
+                    if (snapshot.exists()) {
+                        snapshot.toObject(VocabDeck::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    } else {
+                        null
+                    }
+                }
+                .catch { error ->
+                    handleFlowError(error, OperationType.GET, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    fun observeAllCards(uid: String): Flow<List<VocabCard>> = flow {
+        if (uid.isBlank() || auth.currentUser?.uid != uid) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "users/$uid/cards"
+        emitAll(
+            cardsCol(uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(VocabCard::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    handleFlowError(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    fun observeCardsInDeck(uid: String, deckId: String): Flow<List<VocabCard>> = flow {
+        if (uid.isBlank() || deckId.isBlank() || auth.currentUser?.uid != uid) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "users/$uid/cards"
+        emitAll(
+            cardsCol(uid)
+                .whereEqualTo("deckId", deckId)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(VocabCard::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    handleFlowError(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    fun observeRecentSessions(uid: String): Flow<List<StudySession>> = flow {
+        if (uid.isBlank() || auth.currentUser?.uid != uid) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "users/$uid/sessions"
+        emitAll(
+            sessionsCol(uid)
+                .orderBy("completedAt", Query.Direction.DESCENDING)
+                .limit(15)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(StudySession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    handleFlowError(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun createProfileAndSeedStarterDecks(
+        displayName: String,
+        email: String,
+        dailyGoal: Int,
+        avatarBase64: String = ""
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
+        return try {
+            val uid = requireUserId()
+            docPath = "users/$uid"
+            val cleanName = displayName.trim().take(40)
+            require(cleanName.isNotEmpty()) { "Bitte gib einen Nickname ein." }
+            val safeGoal = dailyGoal.coerceIn(5, 100).toLong()
+            val safeAvatar = avatarBase64.takeIf { it.length <= 60_000 }.orEmpty()
+            val cleanEmail = email.trim().take(254)
+
+            val batch = db.batch()
+            val profilePayload = mapOf(
+                "userId" to uid,
+                "displayName" to cleanName,
+                "email" to cleanEmail,
+                "nativeLanguage" to "Deutsch",
+                "targetLanguage" to "Englisch",
+                "dailyGoal" to safeGoal,
+                "streakDays" to 0L,
+                "lastStudyEpochDay" to 0L,
+                "todayReviewedCount" to 0L,
+                "totalXp" to 0L,
+                "avatarBase64" to safeAvatar,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            batch.set(userDoc(uid), profilePayload)
+
+            StarterDeckSeeder.getStarterDecks().forEach { seedDeck ->
+                val deckRef = decksCol(uid).document()
+                batch.set(deckRef, StarterDeckSeeder.toDeckPayload(uid, seedDeck))
+                seedDeck.cards.forEach { seedCard ->
+                    val cardRef = cardsCol(uid).document()
+                    batch.set(cardRef, StarterDeckSeeder.toCardPayload(uid, deckRef.id, seedCard))
+                }
+            }
+
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateProfile(
+        displayName: String,
+        dailyGoal: Int,
+        avatarBase64: String
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
+        return try {
+            val uid = requireUserId()
+            docPath = "users/$uid"
+            val cleanName = displayName.trim().take(40)
+            require(cleanName.isNotEmpty()) { "Bitte gib einen Nickname ein." }
+            val safeGoal = dailyGoal.coerceIn(5, 100).toLong()
+            val safeAvatar = avatarBase64.takeIf { it.length <= 60_000 }.orEmpty()
+
+            userDoc(uid).update(
+                mapOf(
+                    "displayName" to cleanName,
+                    "dailyGoal" to safeGoal,
+                    "avatarBase64" to safeAvatar,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
 
     suspend fun createDeck(
-        accountId: Long,
         title: String,
         description: String,
-        targetLanguage: String,
         accentColorIndex: Int
-    ): Long
-    suspend fun deleteDeck(deckId: Long)
+    ): Result<String> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/decks"
+        return try {
+            val uid = requireUserId()
+            val cleanTitle = title.trim().take(80)
+            require(cleanTitle.isNotEmpty()) { "Deck-Titel darf nicht leer sein." }
+            val deckRef = decksCol(uid).document()
+            docPath = deckRef.path
 
-    suspend fun upsertCard(card: VocabCardEntity): Long
-    suspend fun deleteCard(cardId: Long)
+            val payload = mapOf(
+                "userId" to uid,
+                "title" to cleanTitle,
+                "description" to description.trim().take(240),
+                "sourceLanguage" to "Deutsch",
+                "targetLanguage" to "Englisch",
+                "accentColorIndex" to accentColorIndex.coerceIn(0, 10).toLong(),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            deckRef.set(payload).await()
+            Result.success(deckRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
 
-    suspend fun getDueCardsForAccount(accountId: Long): List<VocabCardEntity>
-    suspend fun getDueCardsForDeck(deckId: Long): List<VocabCardEntity>
-    suspend fun getCardsForDeckOnce(deckId: Long): List<VocabCardEntity>
-    suspend fun getQuizCards(accountId: Long, deckId: Long?, limit: Int): List<VocabCardEntity>
-    suspend fun getDistractorPool(accountId: Long): List<VocabCardEntity>
+    suspend fun deleteDeck(deckId: String): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/decks/$deckId"
+        return try {
+            val uid = requireUserId()
+            require(deckId.isNotBlank()) { "Ungültige Deck-ID." }
+            val deckRef = decksCol(uid).document(deckId)
+            docPath = deckRef.path
 
-    suspend fun recordCardReview(card: VocabCardEntity, rating: ReviewRating): Int
+            val cardSnapshots = cardsCol(uid)
+                .whereEqualTo("deckId", deckId)
+                .get()
+                .await()
+
+            val refsToDelete = cardSnapshots.documents.map { it.reference } + deckRef
+            commitDeletesInChunks(refsToDelete)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertCard(
+        existingCard: VocabCard?,
+        deckId: String,
+        word: String,
+        translation: String,
+        phonetic: String,
+        partOfSpeech: String,
+        exampleSentence: String,
+        notes: String
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/cards"
+        return try {
+            val uid = requireUserId()
+            val cleanWord = word.trim().take(120)
+            val cleanTranslation = translation.trim().take(200)
+            require(cleanWord.isNotEmpty() && cleanTranslation.isNotEmpty()) {
+                "Vokabel und Übersetzung dürfen nicht leer sein."
+            }
+            val cleanPhonetic = phonetic.trim().take(120)
+            val cleanPos = partOfSpeech.trim().ifEmpty { "Nomen" }.take(40)
+            val cleanExample = exampleSentence.trim().take(300)
+            val cleanNotes = notes.trim().take(300)
+
+            if (existingCard != null && existingCard.id.isNotBlank()) {
+                val cardRef = cardsCol(uid).document(existingCard.id)
+                docPath = cardRef.path
+                cardRef.update(
+                    mapOf(
+                        "word" to cleanWord,
+                        "translation" to cleanTranslation,
+                        "phonetic" to cleanPhonetic,
+                        "partOfSpeech" to cleanPos,
+                        "exampleSentence" to cleanExample,
+                        "notes" to cleanNotes,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                require(deckId.isNotBlank()) { "Ungültige Deck-ID." }
+                val cardRef = cardsCol(uid).document()
+                docPath = cardRef.path
+                cardRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "deckId" to deckId,
+                        "word" to cleanWord,
+                        "translation" to cleanTranslation,
+                        "phonetic" to cleanPhonetic,
+                        "partOfSpeech" to cleanPos,
+                        "exampleSentence" to cleanExample,
+                        "notes" to cleanNotes,
+                        "easeFactor" to 2.5,
+                        "intervalDays" to 0L,
+                        "repetitions" to 0L,
+                        "nextReviewAt" to 0L,
+                        "lastReviewedAt" to 0L,
+                        "timesCorrect" to 0L,
+                        "timesIncorrect" to 0L,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(
+                e,
+                if (existingCard == null) OperationType.CREATE else OperationType.UPDATE,
+                docPath
+            )
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCard(cardId: String): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/cards/$cardId"
+        return try {
+            val uid = requireUserId()
+            require(cardId.isNotBlank()) { "Ungültige Karten-ID." }
+            val cardRef = cardsCol(uid).document(cardId)
+            docPath = cardRef.path
+            cardRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun getDueCardsForDeck(deckId: String): Result<List<VocabCard>> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/cards"
+        return try {
+            val uid = requireUserId()
+            docPath = "users/$uid/cards"
+            val now = System.currentTimeMillis()
+            val cards = cardsCol(uid)
+                .whereEqualTo("deckId", deckId)
+                .get()
+                .await()
+                .toObjects(VocabCard::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            val due = cards.filter { it.nextReviewAt <= now }.sortedBy { it.nextReviewAt }
+            Result.success(if (due.isNotEmpty()) due else cards)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun getDueCardsForAccount(): Result<List<VocabCard>> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/cards"
+        return try {
+            val uid = requireUserId()
+            docPath = "users/$uid/cards"
+            val now = System.currentTimeMillis()
+            val cards = cardsCol(uid)
+                .get()
+                .await()
+                .toObjects(VocabCard::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            Result.success(cards.filter { it.nextReviewAt <= now }.sortedBy { it.nextReviewAt })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun getQuizCardsAndPool(deckId: String?, limit: Int = 8): Result<Pair<List<VocabCard>, List<VocabCard>>> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/cards"
+        return try {
+            val uid = requireUserId()
+            docPath = "users/$uid/cards"
+            val allCards = cardsCol(uid)
+                .get()
+                .await()
+                .toObjects(VocabCard::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            val selected = if (deckId != null) {
+                allCards.filter { it.deckId == deckId }
+            } else {
+                allCards
+            }.shuffled().take(limit)
+            Result.success(selected to allCards)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun recordCardReview(card: VocabCard, rating: ReviewRating): Result<Int> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/cards/${card.id}"
+        return try {
+            val uid = requireUserId()
+            require(card.id.isNotBlank()) { "Ungültige Karten-ID." }
+            val cardRef = cardsCol(uid).document(card.id)
+            docPath = cardRef.path
+
+            val outcome = SpacedRepetitionEngine.evaluate(card, rating)
+            val updated = outcome.updatedCard
+            cardRef.update(
+                mapOf(
+                    "easeFactor" to updated.easeFactor,
+                    "intervalDays" to updated.intervalDays,
+                    "repetitions" to updated.repetitions,
+                    "nextReviewAt" to updated.nextReviewAt,
+                    "lastReviewedAt" to updated.lastReviewedAt,
+                    "timesCorrect" to updated.timesCorrect,
+                    "timesIncorrect" to updated.timesIncorrect,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(outcome.xpAwarded)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun completeStudySession(
-        accountId: Long,
         deckTitle: String,
         mode: String,
         cardsReviewed: Int,
         correctCount: Int,
         xpEarned: Int
-    )
-}
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
+        return try {
+            val uid = requireUserId()
+            val userRef = userDoc(uid)
+            docPath = userRef.path
 
-class LocalRoomVocabRepository(
-    private val dao: VocabDao,
-    private val prefs: UserPreferencesDataStore
-) : VocabRepository {
+            val profileSnap = userRef.get().await()
+            val profile = profileSnap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?: return Result.failure(IllegalStateException("Profil nicht gefunden."))
 
-    override val activeAccountId: Flow<Long?> = prefs.activeAccountId
-    override val themeMode: Flow<ThemeMode> = prefs.themeMode
+            val cleanTitle = deckTitle.trim().ifEmpty { "Lernrunde" }.take(80)
+            val validMode = if (mode in setOf("FLASHCARDS", "QUIZ_MC", "QUIZ_WRITE")) mode else "FLASHCARDS"
+            val safeReviewed = cardsReviewed.coerceIn(0, 500).toLong()
+            val safeCorrect = correctCount.coerceIn(0, safeReviewed.toInt()).toLong()
+            val safeXp = xpEarned.coerceIn(0, 10_000).toLong()
 
-    override fun observeAllAccounts(): Flow<List<AccountEntity>> = dao.observeAllAccounts()
+            val todayEpoch = LocalDate.now().toEpochDay()
+            val isSameDay = profile.lastStudyEpochDay == todayEpoch
+            val isConsecutiveDay = profile.lastStudyEpochDay == todayEpoch - 1L
+            val newStreak = when {
+                isSameDay -> profile.streakDays.coerceAtLeast(1L)
+                isConsecutiveDay -> (profile.streakDays + 1L).coerceAtMost(100_000L)
+                else -> 1L
+            }
+            val newTodayCount = (if (isSameDay) {
+                profile.todayReviewedCount + safeReviewed
+            } else {
+                safeReviewed
+            }).coerceIn(0L, 10_000L)
+            val newTotalXp = (profile.totalXp + safeXp).coerceAtLeast(0L)
 
-    override fun observeAccount(accountId: Long): Flow<AccountEntity?> = dao.observeAccount(accountId)
-
-    override fun observeDecksWithStats(accountId: Long): Flow<List<DeckWithStats>> {
-        return dao.observeDecksWithStats(accountId, System.currentTimeMillis() + 60_000L)
-    }
-
-    override fun observeDeck(deckId: Long): Flow<DeckEntity?> = dao.observeDeck(deckId)
-
-    override fun observeCardsInDeck(deckId: Long): Flow<List<VocabCardEntity>> = dao.observeCardsInDeck(deckId)
-
-    override fun observeAllCardsForAccount(accountId: Long): Flow<List<VocabCardEntity>> =
-        dao.observeAllCardsForAccount(accountId)
-
-    override fun observeRecentSessions(accountId: Long): Flow<List<StudySessionEntity>> =
-        dao.observeRecentSessions(accountId)
-
-    override suspend fun setThemeMode(mode: ThemeMode) {
-        prefs.setThemeMode(mode)
-    }
-
-    override suspend fun switchAccount(accountId: Long) {
-        prefs.setActiveAccountId(accountId)
-    }
-
-    override suspend fun signOutToSwitcher() {
-        prefs.setActiveAccountId(null)
-    }
-
-    override suspend fun registerWithEmail(
-        displayName: String,
-        email: String,
-        password: String,
-        targetLanguage: String,
-        dailyGoal: Int,
-        avatarColorIndex: Int,
-        seedStarterDecks: Boolean
-    ): AuthResult {
-        val cleanName = displayName.trim()
-        val cleanEmail = email.trim().lowercase()
-        if (cleanName.isEmpty()) {
-            return AuthResult.Error("Bitte gib deinen Namen ein.")
-        }
-        if (!PasswordHasher.isValidEmail(cleanEmail)) {
-            return AuthResult.Error("Bitte gib eine gültige E-Mail-Adresse ein.")
-        }
-        if (password.length < 6) {
-            return AuthResult.Error("Das Passwort muss mindestens 6 Zeichen lang sein.")
-        }
-
-        val existing = dao.getAccountByEmail(cleanEmail)
-        if (existing != null) {
-            return AuthResult.Error("Für diese E-Mail-Adresse existiert bereits ein Konto.")
-        }
-
-        val hashed = withContext(Dispatchers.Default) {
-            PasswordHasher.hash(password)
-        }
-
-        val accountId = dao.insertAccount(
-            AccountEntity(
-                displayName = cleanName,
-                handle = cleanEmail,
-                email = cleanEmail,
-                passwordHash = hashed.hashBase64,
-                passwordSalt = hashed.saltBase64,
-                targetLanguage = targetLanguage,
-                dailyGoal = dailyGoal.coerceIn(5, 100),
-                avatarColorIndex = avatarColorIndex
+            val batch = db.batch()
+            val sessionRef = sessionsCol(uid).document()
+            batch.set(
+                sessionRef,
+                mapOf(
+                    "userId" to uid,
+                    "deckTitle" to cleanTitle,
+                    "mode" to validMode,
+                    "cardsReviewed" to safeReviewed,
+                    "correctCount" to safeCorrect,
+                    "xpEarned" to safeXp,
+                    "completedAt" to FieldValue.serverTimestamp()
+                )
             )
-        )
-
-        if (seedStarterDecks) {
-            val seeds = StarterDeckSeeder.getStarterDecks(targetLanguage)
-            seeds.forEach { seed ->
-                val deckId = dao.insertDeck(
-                    StarterDeckSeeder.toDeckEntity(accountId, targetLanguage, seed)
+            batch.update(
+                userRef,
+                mapOf(
+                    "streakDays" to newStreak,
+                    "lastStudyEpochDay" to todayEpoch,
+                    "todayReviewedCount" to newTodayCount,
+                    "totalXp" to newTotalXp,
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
-                dao.insertCards(
-                    StarterDeckSeeder.toCardEntities(deckId, accountId, seed.cards)
-                )
-            }
-        }
-
-        prefs.setActiveAccountId(accountId)
-        return AuthResult.Success(accountId)
-    }
-
-    override suspend fun loginWithEmail(
-        email: String,
-        password: String
-    ): AuthResult {
-        val cleanEmail = email.trim().lowercase()
-        if (!PasswordHasher.isValidEmail(cleanEmail) || password.isEmpty()) {
-            return AuthResult.Error("Bitte gib eine gültige E-Mail-Adresse und dein Passwort ein.")
-        }
-
-        val account = dao.getAccountByEmail(cleanEmail)
-            ?: return AuthResult.Error("E-Mail oder Passwort ist ungültig.")
-
-        val valid = withContext(Dispatchers.Default) {
-            PasswordHasher.verify(password, account.passwordHash, account.passwordSalt)
-        }
-        if (!valid) {
-            return AuthResult.Error("E-Mail oder Passwort ist ungültig.")
-        }
-
-        prefs.setActiveAccountId(account.id)
-        return AuthResult.Success(account.id)
-    }
-
-    override suspend fun verifyAccountPassword(accountId: Long, password: String): Boolean {
-        val account = dao.getAccountById(accountId) ?: return false
-        if (account.passwordHash.isBlank()) return true
-        return withContext(Dispatchers.Default) {
-            PasswordHasher.verify(password, account.passwordHash, account.passwordSalt)
-        }
-    }
-
-    override suspend fun updateAccountCredentials(
-        accountId: Long,
-        email: String,
-        currentPassword: String?,
-        newPassword: String
-    ): AuthResult {
-        val account = dao.getAccountById(accountId)
-            ?: return AuthResult.Error("Konto wurde nicht gefunden.")
-        val cleanEmail = email.trim().lowercase()
-        if (!PasswordHasher.isValidEmail(cleanEmail)) {
-            return AuthResult.Error("Bitte gib eine gültige E-Mail-Adresse ein.")
-        }
-        if (newPassword.length < 6) {
-            return AuthResult.Error("Das neue Passwort muss mindestens 6 Zeichen lang sein.")
-        }
-        if (account.passwordHash.isNotBlank()) {
-            val currentOk = withContext(Dispatchers.Default) {
-                PasswordHasher.verify(currentPassword.orEmpty(), account.passwordHash, account.passwordSalt)
-            }
-            if (!currentOk) {
-                return AuthResult.Error("Das aktuelle Passwort ist nicht korrekt.")
-            }
-        }
-        val otherWithEmail = dao.getAccountByEmail(cleanEmail)
-        if (otherWithEmail != null && otherWithEmail.id != accountId) {
-            return AuthResult.Error("Diese E-Mail-Adresse wird bereits von einem anderen Konto verwendet.")
-        }
-
-        val hashed = withContext(Dispatchers.Default) {
-            PasswordHasher.hash(newPassword)
-        }
-        dao.updateAccount(
-            account.copy(
-                email = cleanEmail,
-                handle = cleanEmail,
-                passwordHash = hashed.hashBase64,
-                passwordSalt = hashed.saltBase64
             )
-        )
-        return AuthResult.Success(accountId)
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
     }
 
-    override suspend fun createAccount(
-        displayName: String,
-        handle: String,
-        targetLanguage: String,
-        dailyGoal: Int,
-        avatarColorIndex: Int,
-        seedStarterDecks: Boolean
-    ): Long {
-        val normalizedHandle = handle.trim().ifEmpty {
-            "@${displayName.trim().lowercase().replace(" ", "_")}"
+    suspend fun deleteUserAccountData(): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
+        return try {
+            val uid = requireUserId()
+            docPath = "users/$uid"
+            val cards = cardsCol(uid).get().await().documents.map { it.reference }
+            val decks = decksCol(uid).get().await().documents.map { it.reference }
+            val sessions = sessionsCol(uid).get().await().documents.map { it.reference }
+            commitDeletesInChunks(cards + decks + sessions + userDoc(uid))
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
         }
-        val accountId = dao.insertAccount(
-            AccountEntity(
-                displayName = displayName.trim(),
-                handle = normalizedHandle,
-                targetLanguage = targetLanguage,
-                dailyGoal = dailyGoal.coerceIn(5, 100),
-                avatarColorIndex = avatarColorIndex
-            )
-        )
-
-        if (seedStarterDecks) {
-            val seeds = StarterDeckSeeder.getStarterDecks(targetLanguage)
-            seeds.forEach { seed ->
-                val deckId = dao.insertDeck(
-                    StarterDeckSeeder.toDeckEntity(accountId, targetLanguage, seed)
-                )
-                dao.insertCards(
-                    StarterDeckSeeder.toCardEntities(deckId, accountId, seed.cards)
-                )
-            }
-        }
-
-        prefs.setActiveAccountId(accountId)
-        return accountId
     }
 
-    override suspend fun updateAccountProfile(
-        accountId: Long,
-        displayName: String,
-        targetLanguage: String,
-        dailyGoal: Int,
-        avatarColorIndex: Int
+    private suspend fun commitDeletesInChunks(refs: List<DocumentReference>) {
+        refs.chunked(450).forEach { chunk ->
+            val batch = db.batch()
+            chunk.forEach { batch.delete(it) }
+            batch.commit().await()
+        }
+    }
+
+    private fun handleFlowError(
+        error: Throwable,
+        operationType: OperationType,
+        path: String,
+        uid: String
     ) {
-        val current = dao.getAccountById(accountId) ?: return
-        dao.updateAccount(
-            current.copy(
-                displayName = displayName.trim().ifEmpty { current.displayName },
-                targetLanguage = targetLanguage,
-                dailyGoal = dailyGoal.coerceIn(5, 100),
-                avatarColorIndex = avatarColorIndex
-            )
-        )
-    }
-
-    override suspend fun deleteAccount(accountId: Long) {
-        dao.deleteAccountById(accountId)
-        prefs.setActiveAccountId(null)
-    }
-
-    override suspend fun createDeck(
-        accountId: Long,
-        title: String,
-        description: String,
-        targetLanguage: String,
-        accentColorIndex: Int
-    ): Long {
-        return dao.insertDeck(
-            DeckEntity(
-                accountId = accountId,
-                title = title.trim(),
-                description = description.trim(),
-                sourceLanguage = "Deutsch",
-                targetLanguage = targetLanguage,
-                accentColorIndex = accentColorIndex
-            )
-        )
-    }
-
-    override suspend fun deleteDeck(deckId: Long) {
-        dao.deleteDeckById(deckId)
-    }
-
-    override suspend fun upsertCard(card: VocabCardEntity): Long {
-        return dao.insertCard(card)
-    }
-
-    override suspend fun deleteCard(cardId: Long) {
-        dao.deleteCardById(cardId)
-    }
-
-    override suspend fun getDueCardsForAccount(accountId: Long): List<VocabCardEntity> {
-        return dao.getDueCardsForAccount(accountId, System.currentTimeMillis())
-    }
-
-    override suspend fun getDueCardsForDeck(deckId: Long): List<VocabCardEntity> {
-        return dao.getDueCardsForDeck(deckId, System.currentTimeMillis())
-    }
-
-    override suspend fun getCardsForDeckOnce(deckId: Long): List<VocabCardEntity> {
-        return dao.getCardsForDeckOnce(deckId)
-    }
-
-    override suspend fun getQuizCards(accountId: Long, deckId: Long?, limit: Int): List<VocabCardEntity> {
-        val pool = if (deckId != null) {
-            dao.getCardsForDeckOnce(deckId)
-        } else {
-            dao.getRandomCardsForAccount(accountId, limit.coerceAtLeast(10))
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        val exceptionToLog = firestoreError ?: (error as? Exception)
+        if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+            handleFirestoreError(exceptionToLog, operationType, path)
         }
-        return pool.shuffled().take(limit)
-    }
-
-    override suspend fun getDistractorPool(accountId: Long): List<VocabCardEntity> {
-        return dao.getRandomCardsForAccount(accountId, 40)
-    }
-
-    override suspend fun recordCardReview(card: VocabCardEntity, rating: ReviewRating): Int {
-        val outcome = SpacedRepetitionEngine.evaluate(card, rating)
-        dao.updateCard(outcome.updatedCard)
-        return outcome.xpAwarded
-    }
-
-    override suspend fun completeStudySession(
-        accountId: Long,
-        deckTitle: String,
-        mode: String,
-        cardsReviewed: Int,
-        correctCount: Int,
-        xpEarned: Int
-    ) {
-        val now = System.currentTimeMillis()
-        dao.insertSession(
-            StudySessionEntity(
-                accountId = accountId,
-                deckTitle = deckTitle,
-                mode = mode,
-                cardsReviewed = cardsReviewed,
-                correctCount = correctCount,
-                xpEarned = xpEarned,
-                completedAt = now
-            )
-        )
-
-        val account = dao.getAccountById(accountId) ?: return
-        val todayEpochDay = TimeUnit.MILLISECONDS.toDays(now)
-        val newStreak = when {
-            account.lastStudyEpochDay == todayEpochDay -> account.streakDays.coerceAtLeast(1)
-            account.lastStudyEpochDay == todayEpochDay - 1L -> account.streakDays + 1
-            else -> 1
-        }
-        val newTodayCount = if (account.lastStudyEpochDay == todayEpochDay) {
-            account.todayReviewedCount + cardsReviewed
-        } else {
-            cardsReviewed
-        }
-
-        dao.updateAccount(
-            account.copy(
-                streakDays = newStreak,
-                lastStudyEpochDay = todayEpochDay,
-                todayReviewedCount = newTodayCount,
-                totalXp = account.totalXp + xpEarned
-            )
-        )
     }
 }

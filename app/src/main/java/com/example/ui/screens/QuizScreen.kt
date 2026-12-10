@@ -53,7 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.data.local.DeckWithStats
+import com.example.data.model.DeckWithStats
 import com.example.ui.components.AsyncDrawableImage
 import com.example.ui.state.QuizMode
 import com.example.ui.state.QuizUiState
@@ -63,7 +63,7 @@ fun QuizScreen(
     decks: List<DeckWithStats>,
     defaultLanguage: String,
     quizState: QuizUiState,
-    onStartQuiz: (deckId: Long?, deckTitle: String, targetLanguage: String, mode: QuizMode) -> Unit,
+    onStartQuiz: (deckId: String?, deckTitle: String, targetLanguage: String, mode: QuizMode) -> Unit,
     onSelectOption: (String) -> Unit,
     onUpdateWrittenAnswer: (String) -> Unit,
     onSubmitWrittenAnswer: () -> Unit,

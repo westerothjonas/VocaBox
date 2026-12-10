@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "510453303974",
+    "project_id": "vocabox-8af93",
+    "storage_bucket": "vocabox-8af93.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:510453303974:android:62fc384016f351e0768267",
+        "android_client_info": {
+          "package_name": "com.aistudio.vocabox.qmrtkx"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC6C_Wn3QZLnrSLZ1xswkAC1G59rfX_hO8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -11,22 +11,24 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.rounded.AddAPhoto
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -45,6 +47,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.theme.DeckAccentPalette
+import com.example.util.AvatarStorageHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -80,10 +83,35 @@ fun AsyncDrawableImage(
 @Composable
 fun ProfileAvatar(
     name: String,
-    colorIndex: Int,
+    colorIndex: Int = 0,
+    avatarBase64: String = "",
     size: Dp = 44.dp,
     modifier: Modifier = Modifier
 ) {
+    val avatarBitmap by produceState<ImageBitmap?>(initialValue = null, avatarBase64) {
+        value = if (avatarBase64.isBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                AvatarStorageHelper.decodeAvatarBase64(avatarBase64)?.asImageBitmap()
+            }
+        }
+    }
+
+    val loadedBitmap = avatarBitmap
+    if (loadedBitmap != null) {
+        Image(
+            bitmap = loadedBitmap,
+            contentDescription = stringResource(R.string.cd_profile_photo),
+            contentScale = ContentScale.Crop,
+            modifier = modifier
+                .size(size)
+                .clip(CircleShape)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+        )
+        return
+    }
+
     val bgColor = DeckAccentPalette[colorIndex.mod(DeckAccentPalette.size)]
     val initials = name.trim()
         .split(" ")
@@ -107,6 +135,98 @@ fun ProfileAvatar(
             ),
             color = Color.White
         )
+    }
+}
+
+@Composable
+fun ProfilePhotoPicker(
+    avatarBase64: String,
+    displayName: String,
+    isBusy: Boolean,
+    onPickPhoto: () -> Unit,
+    onRemovePhoto: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Box(
+            modifier = Modifier.size(60.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            ProfileAvatar(
+                name = displayName,
+                colorIndex = 0,
+                avatarBase64 = avatarBase64,
+                size = 60.dp
+            )
+            if (isBusy) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(24.dp),
+                            strokeWidth = 2.dp,
+                            color = Color.White
+                        )
+                    }
+                }
+            }
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = onPickPhoto,
+                    enabled = !isBusy,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("pick_profile_photo_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AddAPhoto,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(if (avatarBase64.isBlank()) "Profilbild wählen" else "Bild ändern")
+                }
+                if (avatarBase64.isNotBlank()) {
+                    TextButton(
+                        onClick = onRemovePhoto,
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("remove_profile_photo_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Delete,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Entfernen", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+            Text(
+                text = "Optional • wird direkt in deinem Profil gespeichert",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 
@@ -151,57 +271,6 @@ fun ColorPalettePicker(
     }
 }
 
-@Composable
-fun FirebaseStatusCard(
-    modifier: Modifier = Modifier
-) {
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        ),
-        border = androidx.compose.foundation.BorderStroke(
-            width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant
-        )
-    ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.Top
-        ) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                modifier = Modifier.size(40.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Outlined.CloudOff,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.firebase_pending_title),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = stringResource(R.string.firebase_pending_desc),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
-}
-
-val SupportedTargetLanguages = listOf("Englisch", "Spanisch", "Französisch", "Japanisch")
+val SupportedTargetLanguages = listOf("Englisch")
 val DailyGoalOptions = listOf(10, 15, 25, 40)
 val PartOfSpeechOptions = listOf("Nomen", "Verb", "Adjektiv", "Ausdruck", "Adverb")

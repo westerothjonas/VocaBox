@@ -1,12 +1,12 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -21,40 +21,28 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.outlined.Email
-import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,66 +50,51 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.data.local.AccountEntity
 import com.example.ui.components.AsyncDrawableImage
-import com.example.ui.components.ColorPalettePicker
 import com.example.ui.components.DailyGoalOptions
-import com.example.ui.components.FirebaseStatusCard
-import com.example.ui.components.ProfileAvatar
-import com.example.ui.components.SupportedTargetLanguages
-import com.example.ui.state.AuthUiState
+import com.example.ui.components.ProfilePhotoPicker
+import com.example.util.AvatarStorageHelper
+import kotlinx.coroutines.launch
 
-private enum class AuthTab(val label: String) {
-    LOGIN("Anmelden"),
-    REGISTER("Registrieren")
-}
-
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun OnboardingAccountScreen(
-    existingAccounts: List<AccountEntity>,
-    authState: AuthUiState,
-    onClearAuthError: () -> Unit,
-    onLoginWithEmail: (email: String, password: String) -> Unit,
-    onRegisterWithEmail: (
-        displayName: String,
-        email: String,
-        password: String,
-        confirmPassword: String,
-        targetLanguage: String,
-        dailyGoal: Int,
-        avatarColorIndex: Int
-    ) -> Unit,
-    onSelectLegacyAccount: (Long) -> Unit
+    initialNickname: String,
+    googleEmail: String,
+    isSaving: Boolean,
+    onCreateProfile: (displayName: String, dailyGoal: Int, avatarBase64: String) -> Unit,
+    onSwitchGoogleAccount: () -> Unit
 ) {
-    val hasAccounts = existingAccounts.isNotEmpty()
-    var activeTab by remember(hasAccounts) {
-        mutableStateOf(if (hasAccounts) AuthTab.LOGIN else AuthTab.REGISTER)
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var displayName by remember(initialNickname) {
+        mutableStateOf(initialNickname.take(40))
     }
-
-    // Login fields
-    var loginEmail by remember { mutableStateOf("") }
-    var loginPassword by remember { mutableStateOf("") }
-    var loginPasswordVisible by remember { mutableStateOf(false) }
-
-    // Register fields
-    var displayName by remember { mutableStateOf("") }
-    var registerEmail by remember { mutableStateOf("") }
-    var registerPassword by remember { mutableStateOf("") }
-    var registerConfirmPassword by remember { mutableStateOf("") }
-    var registerPasswordVisible by remember { mutableStateOf(false) }
-    var selectedLanguage by remember { mutableStateOf(SupportedTargetLanguages.first()) }
     var selectedGoal by remember { mutableIntStateOf(15) }
-    var selectedColorIndex by remember { mutableIntStateOf(0) }
+    var avatarBase64 by remember { mutableStateOf("") }
+    var isImportingPhoto by remember { mutableStateOf(false) }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                isImportingPhoto = true
+                val encoded = AvatarStorageHelper.encodeAvatarBase64(context, uri)
+                if (!encoded.isNullOrBlank()) {
+                    avatarBase64 = encoded
+                }
+                isImportingPhoto = false
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -138,11 +111,10 @@ fun OnboardingAccountScreen(
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            // Editorial Hero Banner
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(190.dp)
+                    .height(160.dp)
                     .clip(RoundedCornerShape(24.dp))
             ) {
                 AsyncDrawableImage(
@@ -190,447 +162,146 @@ fun OnboardingAccountScreen(
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Jeden Tag ein paar Wörter näher ans Ziel.",
+                        text = "Profil einrichten",
                         style = MaterialTheme.typography.headlineMedium,
                         color = Color.White
                     )
                 }
             }
 
-            // Segmented Auth Mode Switcher
-            SingleChoiceSegmentedButtonRow(
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Wie möchtest du heißen?",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                if (googleEmail.isNotBlank()) {
+                    Text(
+                        text = "Angemeldet als $googleEmail",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = displayName,
+                onValueChange = { if (it.length <= 40) displayName = it },
+                label = { Text("Nickname") },
+                placeholder = { Text("z. B. Jonas99") },
+                leadingIcon = {
+                    Icon(imageVector = Icons.Outlined.Person, contentDescription = null)
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("account_name_input")
+            )
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                AuthTab.entries.forEachIndexed { index, tab ->
-                    SegmentedButton(
-                        selected = activeTab == tab,
-                        onClick = {
-                            if (activeTab != tab) {
-                                activeTab = tab
-                                onClearAuthError()
-                            }
-                        },
-                        shape = SegmentedButtonDefaults.itemShape(
-                            index = index,
-                            count = AuthTab.entries.size
-                        ),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("auth_tab_${tab.name.lowercase()}")
-                    ) {
-                        Text(tab.label)
-                    }
-                }
+                Text(
+                    text = "Lernsprache: Englisch (Deutsch → Englisch)",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                )
             }
 
-            if (authState.errorMessage != null) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("auth_error_banner")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ErrorOutline,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = authState.errorMessage,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onErrorContainer
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Tagesziel (Karten pro Tag)",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DailyGoalOptions.forEach { goal ->
+                        FilterChip(
+                            selected = selectedGoal == goal,
+                            onClick = { selectedGoal = goal },
+                            label = { Text("$goal") },
+                            modifier = Modifier.testTag("goal_chip_$goal")
                         )
                     }
                 }
             }
 
-            if (activeTab == AuthTab.LOGIN) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Mit E-Mail anmelden",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "Melde dich mit deiner E-Mail-Adresse und deinem Passwort an.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                OutlinedTextField(
-                    value = loginEmail,
-                    onValueChange = {
-                        loginEmail = it
-                        if (authState.errorMessage != null) onClearAuthError()
-                    },
-                    label = { Text("E-Mail-Adresse") },
-                    placeholder = { Text("name@beispiel.de") },
-                    leadingIcon = {
-                        Icon(imageVector = Icons.Outlined.Email, contentDescription = null)
-                    },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Email,
-                        imeAction = ImeAction.Next
-                    ),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("login_email_input")
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Profilbild (optional)",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onBackground
                 )
-
-                OutlinedTextField(
-                    value = loginPassword,
-                    onValueChange = {
-                        loginPassword = it
-                        if (authState.errorMessage != null) onClearAuthError()
-                    },
-                    label = { Text("Passwort") },
-                    leadingIcon = {
-                        Icon(imageVector = Icons.Outlined.Lock, contentDescription = null)
-                    },
-                    trailingIcon = {
-                        IconButton(
-                            onClick = { loginPasswordVisible = !loginPasswordVisible },
-                            modifier = Modifier.testTag("login_password_toggle")
-                        ) {
-                            Icon(
-                                imageVector = if (loginPasswordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = stringResource(R.string.cd_toggle_password_visibility)
-                            )
-                        }
-                    },
-                    visualTransformation = if (loginPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Password,
-                        imeAction = ImeAction.Done
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onDone = {
-                            if (loginEmail.isNotBlank() && loginPassword.isNotEmpty() && !authState.isLoading) {
-                                onLoginWithEmail(loginEmail, loginPassword)
-                            }
-                        }
-                    ),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("login_password_input")
-                )
-
-                Button(
-                    onClick = { onLoginWithEmail(loginEmail, loginPassword) },
-                    enabled = loginEmail.trim().isNotEmpty() && loginPassword.isNotEmpty() && !authState.isLoading,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp)
-                        .testTag("login_submit_button"),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary
-                    )
-                ) {
-                    if (authState.isLoading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                    } else {
-                        Text(
-                            text = "Anmelden",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
-                        )
-                    }
-                }
-
-                if (existingAccounts.isNotEmpty()) {
-                    Text(
-                        text = "Gespeicherte Konten",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        existingAccounts.forEach { account ->
-                            val hasPassword = account.passwordHash.isNotBlank()
-                            val subtitleText = buildString {
-                                if (account.email.isNotBlank()) {
-                                    append(account.email)
-                                    append(" • ")
-                                }
-                                append("${account.targetLanguage} • ${account.totalXp} XP")
-                            }
-                            Card(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        onClearAuthError()
-                                        if (hasPassword && account.email.isNotBlank()) {
-                                            loginEmail = account.email
-                                            loginPassword = ""
-                                        } else {
-                                            onSelectLegacyAccount(account.id)
-                                        }
-                                    }
-                                    .testTag("account_card_${account.id}"),
-                                shape = RoundedCornerShape(18.dp),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                                )
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    ProfileAvatar(
-                                        name = account.displayName,
-                                        colorIndex = account.avatarColorIndex,
-                                        size = 44.dp
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = account.displayName,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = subtitleText,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Icon(
-                                        imageVector = if (hasPassword) Icons.Rounded.Lock else Icons.AutoMirrored.Rounded.ArrowForward,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Neues Konto erstellen",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "Registriere dich mit E-Mail und Passwort, um deine Decks zu sichern.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                OutlinedTextField(
-                    value = displayName,
-                    onValueChange = {
-                        displayName = it
-                        if (authState.errorMessage != null) onClearAuthError()
-                    },
-                    label = { Text("Name") },
-                    placeholder = { Text("z. B. Jonas") },
-                    leadingIcon = {
-                        Icon(imageVector = Icons.Outlined.Person, contentDescription = null)
-                    },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("account_name_input")
-                )
-
-                OutlinedTextField(
-                    value = registerEmail,
-                    onValueChange = {
-                        registerEmail = it
-                        if (authState.errorMessage != null) onClearAuthError()
-                    },
-                    label = { Text("E-Mail-Adresse") },
-                    placeholder = { Text("name@beispiel.de") },
-                    leadingIcon = {
-                        Icon(imageVector = Icons.Outlined.Email, contentDescription = null)
-                    },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Email,
-                        imeAction = ImeAction.Next
-                    ),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("register_email_input")
-                )
-
-                OutlinedTextField(
-                    value = registerPassword,
-                    onValueChange = {
-                        registerPassword = it
-                        if (authState.errorMessage != null) onClearAuthError()
-                    },
-                    label = { Text("Passwort (min. 6 Zeichen)") },
-                    leadingIcon = {
-                        Icon(imageVector = Icons.Outlined.Lock, contentDescription = null)
-                    },
-                    trailingIcon = {
-                        IconButton(
-                            onClick = { registerPasswordVisible = !registerPasswordVisible },
-                            modifier = Modifier.testTag("register_password_toggle")
-                        ) {
-                            Icon(
-                                imageVector = if (registerPasswordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = stringResource(R.string.cd_toggle_password_visibility)
-                            )
-                        }
-                    },
-                    visualTransformation = if (registerPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Password,
-                        imeAction = ImeAction.Next
-                    ),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("register_password_input")
-                )
-
-                OutlinedTextField(
-                    value = registerConfirmPassword,
-                    onValueChange = {
-                        registerConfirmPassword = it
-                        if (authState.errorMessage != null) onClearAuthError()
-                    },
-                    label = { Text("Passwort bestätigen") },
-                    leadingIcon = {
-                        Icon(imageVector = Icons.Outlined.Lock, contentDescription = null)
-                    },
-                    visualTransformation = if (registerPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                    isError = registerConfirmPassword.isNotEmpty() && registerPassword != registerConfirmPassword,
-                    supportingText = if (registerConfirmPassword.isNotEmpty() && registerPassword != registerConfirmPassword) {
-                        { Text("Passwörter stimmen nicht überein") }
-                    } else null,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Password,
-                        imeAction = ImeAction.Done
-                    ),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("register_confirm_password_input")
-                )
-
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Welche Sprache möchtest du lernen?",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        SupportedTargetLanguages.forEach { lang ->
-                            FilterChip(
-                                selected = selectedLanguage == lang,
-                                onClick = { selectedLanguage = lang },
-                                label = { Text(lang) },
-                                modifier = Modifier.testTag("lang_chip_$lang")
-                            )
-                        }
-                    }
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Tagesziel (Karten pro Tag)",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        DailyGoalOptions.forEach { goal ->
-                            FilterChip(
-                                selected = selectedGoal == goal,
-                                onClick = { selectedGoal = goal },
-                                label = { Text("$goal") },
-                                modifier = Modifier.testTag("goal_chip_$goal")
-                            )
-                        }
-                    }
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Profilfarbe",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    ColorPalettePicker(
-                        selectedIndex = selectedColorIndex,
-                        onSelect = { selectedColorIndex = it }
-                    )
-                }
-
-                Button(
-                    onClick = {
-                        onRegisterWithEmail(
-                            displayName.trim(),
-                            registerEmail.trim(),
-                            registerPassword,
-                            registerConfirmPassword,
-                            selectedLanguage,
-                            selectedGoal,
-                            selectedColorIndex
+                ProfilePhotoPicker(
+                    avatarBase64 = avatarBase64,
+                    displayName = displayName,
+                    isBusy = isImportingPhoto,
+                    onPickPhoto = {
+                        photoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
                     },
-                    enabled = displayName.trim().isNotEmpty() &&
-                        registerEmail.trim().isNotEmpty() &&
-                        registerPassword.length >= 6 &&
-                        registerConfirmPassword.isNotEmpty() &&
-                        !authState.isLoading,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp)
-                        .testTag("create_account_submit_button"),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary
-                    )
-                ) {
-                    if (authState.isLoading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                    } else {
-                        Text(
-                            text = "Konto erstellen & starten",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
-                        )
+                    onRemovePhoto = {
+                        avatarBase64 = ""
                     }
+                )
+            }
+
+            Button(
+                onClick = {
+                    onCreateProfile(
+                        displayName.trim(),
+                        selectedGoal,
+                        avatarBase64
+                    )
+                },
+                enabled = displayName.trim().isNotEmpty() && !isImportingPhoto && !isSaving,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .testTag("create_account_submit_button"),
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary
+                )
+            ) {
+                if (isSaving) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                } else {
+                    Text(
+                        text = "Konto erstellen & starten",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                    )
                 }
             }
 
-            FirebaseStatusCard()
+            TextButton(
+                onClick = onSwitchGoogleAccount,
+                enabled = !isSaving,
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .testTag("switch_google_account_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.Logout,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Anderes Google-Konto wählen")
+            }
+
             Spacer(modifier = Modifier.height(12.dp))
         }
     }

@@ -5,8 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -36,7 +34,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -64,22 +61,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.data.local.AccountEntity
-import com.example.data.local.DeckWithStats
+import com.example.data.model.DeckWithStats
+import com.example.data.model.UserProfile
 import com.example.ui.components.AsyncDrawableImage
 import com.example.ui.components.ColorPalettePicker
 import com.example.ui.components.ProfileAvatar
-import com.example.ui.components.SupportedTargetLanguages
 import com.example.ui.theme.DeckAccentPalette
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
-    account: AccountEntity,
+    account: UserProfile,
     decks: List<DeckWithStats>,
-    onOpenDeck: (Long) -> Unit,
+    onOpenDeck: (String) -> Unit,
     onStartDueReview: () -> Unit,
-    onCreateDeck: (title: String, description: String, targetLanguage: String, accentColorIndex: Int) -> Unit,
+    onCreateDeck: (title: String, description: String, accentColorIndex: Int) -> Unit,
     onOpenAccount: () -> Unit
 ) {
     var showCreateDeckSheet by remember { mutableStateOf(false) }
@@ -88,7 +84,7 @@ fun HomeScreen(
     val totalCards = remember(decks) { decks.sumOf { it.totalCards } }
     val totalMastered = remember(decks) { decks.sumOf { it.masteredCards } }
     val dailyProgress = remember(account.todayReviewedCount, account.dailyGoal) {
-        if (account.dailyGoal <= 0) 0f
+        if (account.dailyGoal <= 0L) 0f
         else (account.todayReviewedCount.toFloat() / account.dailyGoal.toFloat()).coerceIn(0f, 1f)
     }
 
@@ -139,7 +135,8 @@ fun HomeScreen(
                         ) {
                             ProfileAvatar(
                                 name = account.displayName,
-                                colorIndex = account.avatarColorIndex,
+                                colorIndex = 0,
+                                avatarBase64 = account.avatarBase64,
                                 size = 46.dp
                             )
                             Spacer(modifier = Modifier.width(12.dp))
@@ -359,7 +356,6 @@ fun HomeScreen(
     if (showCreateDeckSheet) {
         var title by remember { mutableStateOf("") }
         var description by remember { mutableStateOf("") }
-        var targetLanguage by remember { mutableStateOf(account.targetLanguage) }
         var accentColorIndex by remember { mutableIntStateOf(0) }
 
         ModalBottomSheet(
@@ -376,7 +372,7 @@ fun HomeScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Text(
-                    text = "Neues Vokabel-Deck",
+                    text = "Neues Englisch-Deck",
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -385,7 +381,7 @@ fun HomeScreen(
                     value = title,
                     onValueChange = { title = it },
                     label = { Text("Deck-Titel") },
-                    placeholder = { Text("z. B. Urlaub in Spanien") },
+                    placeholder = { Text("z. B. Urlaub in London") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
@@ -406,23 +402,6 @@ fun HomeScreen(
                 )
 
                 Text(
-                    text = "Zielsprache",
-                    style = MaterialTheme.typography.titleSmall
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    SupportedTargetLanguages.forEach { lang ->
-                        FilterChip(
-                            selected = targetLanguage == lang,
-                            onClick = { targetLanguage = lang },
-                            label = { Text(lang) }
-                        )
-                    }
-                }
-
-                Text(
                     text = "Deck-Farbe",
                     style = MaterialTheme.typography.titleSmall
                 )
@@ -433,7 +412,7 @@ fun HomeScreen(
 
                 Button(
                     onClick = {
-                        onCreateDeck(title, description, targetLanguage, accentColorIndex)
+                        onCreateDeck(title, description, accentColorIndex)
                         showCreateDeckSheet = false
                     },
                     enabled = title.trim().isNotEmpty(),

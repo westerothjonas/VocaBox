@@ -1,0 +1,293 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Benutzerprofil für Englisch-Vokabeltraining in VocaBox",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID des Kontoinhabers"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Nickname des Benutzers (1-40 Zeichen)"
+        },
+        "email": {
+          "type": "string",
+          "description": "E-Mail-Adresse des Benutzers"
+        },
+        "nativeLanguage": {
+          "type": "string",
+          "description": "Ausgangssprache (Deutsch)"
+        },
+        "targetLanguage": {
+          "type": "string",
+          "enum": ["Englisch"],
+          "description": "Lernsprache (ausschließlich Englisch)"
+        },
+        "dailyGoal": {
+          "type": "integer",
+          "description": "Tagesziel (5-100 Karten)"
+        },
+        "streakDays": {
+          "type": "integer",
+          "description": "Aktuelle Lernserie in Tagen"
+        },
+        "lastStudyEpochDay": {
+          "type": "integer",
+          "description": "Letzter Lerntag als Epoch-Day"
+        },
+        "todayReviewedCount": {
+          "type": "integer",
+          "description": "Heute wiederholte Karten"
+        },
+        "totalXp": {
+          "type": "integer",
+          "description": "Gesammelte Erfahrungspunkte"
+        },
+        "avatarBase64": {
+          "type": "string",
+          "description": "Optionales komprimiertes Profilbild als Base64-Thumbnail (max. 60000 Zeichen)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Erstellungszeitpunkt (FieldValue.serverTimestamp())"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Aktualisierungszeitpunkt (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "email",
+        "nativeLanguage",
+        "targetLanguage",
+        "dailyGoal",
+        "streakDays",
+        "lastStudyEpochDay",
+        "todayReviewedCount",
+        "totalXp",
+        "avatarBase64",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VocabDeck": {
+      "title": "VocabDeck",
+      "description": "Englisches Vokabel-Deck eines Benutzers",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID des Deck-Inhabers"
+        },
+        "title": {
+          "type": "string",
+          "description": "Deck-Titel (1-80 Zeichen)"
+        },
+        "description": {
+          "type": "string",
+          "description": "Optionale Beschreibung (max. 240 Zeichen)"
+        },
+        "sourceLanguage": {
+          "type": "string",
+          "description": "Ausgangssprache (Deutsch)"
+        },
+        "targetLanguage": {
+          "type": "string",
+          "enum": ["Englisch"],
+          "description": "Lernsprache (Englisch)"
+        },
+        "accentColorIndex": {
+          "type": "integer",
+          "description": "Farbindex für die Deck-Markierung (0-10)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Erstellungszeitpunkt (FieldValue.serverTimestamp())"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Aktualisierungszeitpunkt (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "description",
+        "sourceLanguage",
+        "targetLanguage",
+        "accentColorIndex",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VocabCard": {
+      "title": "VocabCard",
+      "description": "Einzelne englische Vokabelkarte mit Spaced-Repetition-Metadaten",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID des Karteninhabers"
+        },
+        "deckId": {
+          "type": "string",
+          "description": "Referenz auf das zugehörige Deck"
+        },
+        "word": {
+          "type": "string",
+          "description": "Englische Vokabel (1-120 Zeichen)"
+        },
+        "translation": {
+          "type": "string",
+          "description": "Deutsche Übersetzung (1-200 Zeichen)"
+        },
+        "phonetic": {
+          "type": "string",
+          "description": "Optionale Lautschrift (max. 120 Zeichen)"
+        },
+        "partOfSpeech": {
+          "type": "string",
+          "description": "Wortart (max. 40 Zeichen)"
+        },
+        "exampleSentence": {
+          "type": "string",
+          "description": "Optionaler Beispielsatz (max. 300 Zeichen)"
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optionale Eselsbrücke (max. 300 Zeichen)"
+        },
+        "easeFactor": {
+          "type": "number",
+          "description": "SM-2 Leichtheitsfaktor (1.3-5.0)"
+        },
+        "intervalDays": {
+          "type": "integer",
+          "description": "Wiederholungsintervall in Tagen"
+        },
+        "repetitions": {
+          "type": "integer",
+          "description": "Erfolgreiche Wiederholungen"
+        },
+        "nextReviewAt": {
+          "type": "integer",
+          "description": "Fälligkeitszeitpunkt (Epoch Millis)"
+        },
+        "lastReviewedAt": {
+          "type": "integer",
+          "description": "Letzte Wiederholung (Epoch Millis, 0 falls noch nie wiederholt)"
+        },
+        "timesCorrect": {
+          "type": "integer",
+          "description": "Anzahl richtiger Antworten"
+        },
+        "timesIncorrect": {
+          "type": "integer",
+          "description": "Anzahl falscher Antworten"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Erstellungszeitpunkt (FieldValue.serverTimestamp())"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Aktualisierungszeitpunkt (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": [
+        "userId",
+        "deckId",
+        "word",
+        "translation",
+        "phonetic",
+        "partOfSpeech",
+        "exampleSentence",
+        "notes",
+        "easeFactor",
+        "intervalDays",
+        "repetitions",
+        "nextReviewAt",
+        "lastReviewedAt",
+        "timesCorrect",
+        "timesIncorrect",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudySession": {
+      "title": "StudySession",
+      "description": "Abgeschlossene Lern- oder Quiz-Einheit",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID des Lernenden"
+        },
+        "deckTitle": {
+          "type": "string",
+          "description": "Name des gelernten Decks"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["FLASHCARDS", "QUIZ_MC", "QUIZ_WRITE"],
+          "description": "Trainingsmodus"
+        },
+        "cardsReviewed": {
+          "type": "integer",
+          "description": "Anzahl bearbeiteter Karten"
+        },
+        "correctCount": {
+          "type": "integer",
+          "description": "Anzahl richtiger Antworten"
+        },
+        "xpEarned": {
+          "type": "integer",
+          "description": "Verdiente Erfahrungspunkte"
+        },
+        "completedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Abschlusszeitpunkt (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": [
+        "userId",
+        "deckTitle",
+        "mode",
+        "cardsReviewed",
+        "correctCount",
+        "xpEarned",
+        "completedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Privates Benutzerprofil inklusive Nickname, Profilbild-Thumbnail und Lernstatistik"
+    },
+    "/users/{userId}/decks/{deckId}": {
+      "schema": { "$ref": "#/entities/VocabDeck" },
+      "description": "Englisch-Vokabel-Decks des Benutzers"
+    },
+    "/users/{userId}/cards/{cardId}": {
+      "schema": { "$ref": "#/entities/VocabCard" },
+      "description": "Vokabelkarten eines Benutzers"
+    },
+    "/users/{userId}/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/StudySession" },
+      "description": "Lernhistorie des Benutzers"
+    }
+  }
+}

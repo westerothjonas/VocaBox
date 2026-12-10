@@ -46,16 +46,11 @@ class PronunciationHelper(context: Context) {
     private fun performSpeak(text: String, languageName: String) {
         val engine = tts ?: return
         val locale = when (languageName) {
-            "Englisch" -> Locale.US
-            "Spanisch" -> Locale("es", "ES")
-            "Französisch" -> Locale.FRENCH
-            "Japanisch" -> Locale.JAPANESE
             "Deutsch" -> Locale.GERMAN
             else -> Locale.US
         }
         try {
             engine.language = locale
-            // Strip parenthetical reading hints for cleaner Japanese/phonetic speech
             val cleaned = text.substringBefore("(").trim().ifEmpty { text }
             engine.speak(cleaned, TextToSpeech.QUEUE_FLUSH, null, "vocab_${System.currentTimeMillis()}")
         } catch (_: Throwable) {

@@ -1,8 +1,8 @@
 package com.example.domain
 
-import com.example.data.local.VocabCardEntity
+import com.example.data.model.VocabCard
 import kotlin.math.max
-import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 enum class ReviewRating(val quality: Int, val label: String) {
     AGAIN(1, "Nochmal"),
@@ -17,30 +17,30 @@ object SpacedRepetitionEngine {
     private const val MINUTE_MS = 60L * 1000L
 
     data class ReviewOutcome(
-        val updatedCard: VocabCardEntity,
+        val updatedCard: VocabCard,
         val xpAwarded: Int
     )
 
     fun evaluate(
-        card: VocabCardEntity,
+        card: VocabCard,
         rating: ReviewRating,
         nowMillis: Long = System.currentTimeMillis()
     ): ReviewOutcome {
         val q = rating.quality
-        var ease = card.easeFactor
+        var ease = card.easeFactor.coerceIn(1.3, 5.0)
         var reps = card.repetitions
-        val intervalDays: Int
+        val intervalDays: Long
         val nextReviewAt: Long
 
         if (rating == ReviewRating.AGAIN) {
-            reps = 0
-            intervalDays = 0
+            reps = 0L
+            intervalDays = 0L
             nextReviewAt = nowMillis + 2L * MINUTE_MS
         } else {
-            reps += 1
+            reps = (reps + 1L).coerceAtMost(10_000L)
             intervalDays = when (reps) {
-                1 -> if (rating == ReviewRating.EASY) 3 else 1
-                2 -> if (rating == ReviewRating.HARD) 3 else if (rating == ReviewRating.EASY) 8 else 6
+                1L -> if (rating == ReviewRating.EASY) 3L else 1L
+                2L -> if (rating == ReviewRating.HARD) 3L else if (rating == ReviewRating.EASY) 8L else 6L
                 else -> {
                     val multiplier = when (rating) {
                         ReviewRating.HARD -> 0.8
@@ -48,7 +48,7 @@ object SpacedRepetitionEngine {
                         ReviewRating.EASY -> 1.3
                         ReviewRating.AGAIN -> 1.0
                     }
-                    max(1, (card.intervalDays * ease * multiplier).roundToInt())
+                    max(1L, (card.intervalDays * ease * multiplier).roundToLong()).coerceAtMost(36_500L)
                 }
             }
             nextReviewAt = nowMillis + intervalDays * DAY_MS
@@ -71,24 +71,24 @@ object SpacedRepetitionEngine {
             repetitions = reps,
             nextReviewAt = nextReviewAt,
             lastReviewedAt = nowMillis,
-            timesCorrect = card.timesCorrect + if (wasCorrect) 1 else 0,
-            timesIncorrect = card.timesIncorrect + if (!wasCorrect) 1 else 0
+            timesCorrect = card.timesCorrect + if (wasCorrect) 1L else 0L,
+            timesIncorrect = card.timesIncorrect + if (!wasCorrect) 1L else 0L
         )
 
         return ReviewOutcome(updatedCard = updated, xpAwarded = xp)
     }
 
-    fun previewIntervalLabel(card: VocabCardEntity, rating: ReviewRating): String {
+    fun previewIntervalLabel(card: VocabCard, rating: ReviewRating): String {
         if (rating == ReviewRating.AGAIN) return "< 2 Min"
         val preview = evaluate(card, rating, nowMillis = 0L).updatedCard
         val days = preview.intervalDays
         return when {
-            days <= 0 -> "Heute"
-            days == 1 -> "1 Tag"
-            days < 30 -> "$days Tage"
+            days <= 0L -> "Heute"
+            days == 1L -> "1 Tag"
+            days < 30L -> "$days Tage"
             else -> {
-                val months = days / 30
-                if (months == 1) "1 Monat" else "$months Monate"
+                val months = days / 30L
+                if (months == 1L) "1 Monat" else "$months Monate"
             }
         }
     }

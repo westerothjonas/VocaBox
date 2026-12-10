@@ -1,44 +1,38 @@
 package com.example.ui.state
 
-import android.app.Application
-import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
-import com.example.data.local.AccountEntity
-import com.example.data.local.DeckEntity
-import com.example.data.local.DeckWithStats
-import com.example.data.local.StudySessionEntity
+import com.example.data.model.DeckWithStats
+import com.example.data.model.StudySession
+import com.example.data.model.UserProfile
+import com.example.data.model.VocabCard
+import com.example.data.model.VocabDeck
+import com.example.data.remote.OperationType
+import com.example.data.remote.handleFirestoreError
 import com.example.data.local.UserPreferencesDataStore
-import com.example.data.local.VocabCardEntity
-import com.example.data.local.VocabDatabase
-import com.example.data.repository.AuthResult
-import com.example.data.repository.LocalRoomVocabRepository
-import com.example.data.repository.VocabRepository
+import com.example.data.repository.FirestoreVocabRepository
 import com.example.domain.ReviewRating
 import com.example.ui.theme.ThemeMode
 import com.example.util.PronunciationHelper
-import kotlinx.coroutines.ExperimentalCoroutinesApi
+import com.google.firebase.firestore.FirebaseFirestoreException
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-sealed interface AppStartupState {
-    data object Loading : AppStartupState
-    data object NeedsAccount : AppStartupState
-    data class Ready(val account: AccountEntity) : AppStartupState
+sealed interface UiState<out T> {
+    data object Loading : UiState<Nothing>
+    data class Success<T>(val data: T) : UiState<T>
+    data class Error(val message: String) : UiState<Nothing>
 }
-
-data class AuthUiState(
-    val isLoading: Boolean = false,
-    val errorMessage: String? = null
-)
 
 enum class QuizMode(val label: String, val subtitle: String) {
     MULTIPLE_CHOICE("Multiple Choice", "Wähle aus 4 Übersetzungen"),
@@ -46,7 +40,7 @@ enum class QuizMode(val label: String, val subtitle: String) {
 }
 
 data class QuizQuestion(
-    val card: VocabCardEntity,
+    val card: VocabCard,
     val options: List<String>
 )
 
@@ -73,70 +67,86 @@ data class StudySessionUiState(
     val isActive: Boolean = false,
     val deckTitle: String = "",
     val targetLanguage: String = "Englisch",
-    val queue: List<VocabCardEntity> = emptyList(),
+    val queue: List<VocabCard> = emptyList(),
     val currentIndex: Int = 0,
     val isFlipped: Boolean = false,
     val reviewedCount: Int = 0,
     val correctCount: Int = 0,
     val xpEarned: Int = 0,
     val isFinished: Boolean = false,
-    val requeuedIds: Set<Long> = emptySet(),
+    val requeuedIds: Set<String> = emptySet(),
     val isEmpty: Boolean = false
 ) {
-    val currentCard: VocabCardEntity?
+    val currentCard: VocabCard?
         get() = queue.getOrNull(currentIndex)
 }
 
-@OptIn(ExperimentalCoroutinesApi::class)
-class MainViewModel(application: Application) : AndroidViewModel(application) {
+class MainViewModel(
+    private val repository: FirestoreVocabRepository,
+    private val prefs: UserPreferencesDataStore,
+    private val tts: PronunciationHelper,
+    val currentUserId: String,
+    val initialGoogleName: String,
+    val initialGoogleEmail: String
+) : ViewModel() {
 
-    private val database = VocabDatabase.getInstance(application)
-    private val prefs = UserPreferencesDataStore(application)
-    private val repository: VocabRepository = LocalRoomVocabRepository(database.vocabDao(), prefs)
-    private val tts = PronunciationHelper(application)
-
-    val activeAccountId: StateFlow<Long?> = repository.activeAccountId
-        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
-
-    val themeMode: StateFlow<ThemeMode> = repository.themeMode
+    val themeMode: StateFlow<ThemeMode> = prefs.themeMode
         .stateIn(viewModelScope, SharingStarted.Eagerly, ThemeMode.SYSTEM)
 
-    val allAccounts: StateFlow<List<AccountEntity>> = repository.observeAllAccounts()
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val profileState: StateFlow<UiState<UserProfile?>> = repository
+        .observeProfile(currentUserId)
+        .asUiState("Profil konnte nicht geladen werden.")
 
-    val startupState: StateFlow<AppStartupState> = combine(
-        repository.activeAccountId,
-        repository.observeAllAccounts()
-    ) { id, accounts ->
-        val matched = if (id == null) null else accounts.firstOrNull { it.id == id }
-        if (matched != null) {
-            AppStartupState.Ready(matched)
-        } else {
-            AppStartupState.NeedsAccount
+    val decksState: StateFlow<UiState<List<VocabDeck>>> = repository
+        .observeDecks(currentUserId)
+        .asUiState("Decks konnten nicht geladen werden.")
+
+    val allCardsState: StateFlow<UiState<List<VocabCard>>> = repository
+        .observeAllCards(currentUserId)
+        .asUiState("Vokabeln konnten nicht geladen werden.")
+
+    val recentSessionsState: StateFlow<UiState<List<StudySession>>> = repository
+        .observeRecentSessions(currentUserId)
+        .asUiState("Lerneinheiten konnten nicht geladen werden.")
+
+    val decksWithStats: StateFlow<List<DeckWithStats>> = combine(
+        decksState,
+        allCardsState
+    ) { dState, cState ->
+        val decks = (dState as? UiState.Success)?.data ?: emptyList()
+        val cards = (cState as? UiState.Success)?.data ?: emptyList()
+        val now = System.currentTimeMillis()
+        val cardsByDeck = cards.groupBy { it.deckId }
+        decks.map { deck ->
+            val deckCards = cardsByDeck[deck.id].orEmpty()
+            DeckWithStats(
+                id = deck.id,
+                userId = deck.userId,
+                title = deck.title,
+                description = deck.description,
+                sourceLanguage = deck.sourceLanguage,
+                targetLanguage = deck.targetLanguage,
+                accentColorIndex = deck.accentColorIndex.toInt(),
+                totalCards = deckCards.size,
+                dueCards = deckCards.count { it.nextReviewAt <= now },
+                masteredCards = deckCards.count { it.isMastered() }
+            )
         }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, AppStartupState.Loading)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
-    val activeAccount: StateFlow<AccountEntity?> = combine(
-        activeAccountId,
-        allAccounts
-    ) { id, accounts ->
-        if (id == null) null else accounts.firstOrNull { it.id == id }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    val allCards: StateFlow<List<VocabCard>> = allCardsState
+        .map { (it as? UiState.Success)?.data ?: emptyList() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
-    val decks: StateFlow<List<DeckWithStats>> = activeAccountId.flatMapLatest { id ->
-        if (id == null) flowOf(emptyList()) else repository.observeDecksWithStats(id)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val recentSessions: StateFlow<List<StudySession>> = recentSessionsState
+        .map { (it as? UiState.Success)?.data ?: emptyList() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
-    val allCards: StateFlow<List<VocabCardEntity>> = activeAccountId.flatMapLatest { id ->
-        if (id == null) flowOf(emptyList()) else repository.observeAllCardsForAccount(id)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    private val _isCreatingProfile = MutableStateFlow(false)
+    val isCreatingProfile: StateFlow<Boolean> = _isCreatingProfile.asStateFlow()
 
-    val recentSessions: StateFlow<List<StudySessionEntity>> = activeAccountId.flatMapLatest { id ->
-        if (id == null) flowOf(emptyList()) else repository.observeRecentSessions(id)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    private val _authState = MutableStateFlow(AuthUiState())
-    val authState: StateFlow<AuthUiState> = _authState.asStateFlow()
+    private val _uiMessage = MutableStateFlow<String?>(null)
+    val uiMessage: StateFlow<String?> = _uiMessage.asStateFlow()
 
     private val _studyState = MutableStateFlow(StudySessionUiState())
     val studyState: StateFlow<StudySessionUiState> = _studyState.asStateFlow()
@@ -144,9 +154,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _quizState = MutableStateFlow(QuizUiState())
     val quizState: StateFlow<QuizUiState> = _quizState.asStateFlow()
 
-    fun observeDeck(deckId: Long): Flow<DeckEntity?> = repository.observeDeck(deckId)
+    fun observeDeck(deckId: String): Flow<VocabDeck?> =
+        repository.observeDeck(currentUserId, deckId).catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            handleFirestoreError(firestoreError ?: error, OperationType.GET, "users/$currentUserId/decks/$deckId")
+            emit(null)
+        }
 
-    fun observeCardsInDeck(deckId: Long): Flow<List<VocabCardEntity>> = repository.observeCardsInDeck(deckId)
+    fun observeCardsInDeck(deckId: String): Flow<List<VocabCard>> =
+        repository.observeCardsInDeck(currentUserId, deckId).catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            handleFirestoreError(firestoreError ?: error, OperationType.LIST, "users/$currentUserId/cards")
+            emit(emptyList())
+        }
+
+    fun clearUiMessage() {
+        _uiMessage.value = null
+    }
 
     fun speakWord(word: String, language: String) {
         tts.speak(word, language)
@@ -154,181 +184,84 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch {
-            repository.setThemeMode(mode)
+            prefs.setThemeMode(mode)
         }
     }
 
-    fun clearAuthError() {
-        _authState.update { it.copy(errorMessage = null) }
-    }
-
-    fun loginWithEmail(email: String, password: String) {
-        if (_authState.value.isLoading) return
-        viewModelScope.launch {
-            _authState.value = AuthUiState(isLoading = true, errorMessage = null)
-            when (val result = repository.loginWithEmail(email, password)) {
-                is AuthResult.Success -> _authState.value = AuthUiState()
-                is AuthResult.Error -> _authState.value = AuthUiState(isLoading = false, errorMessage = result.message)
-            }
-        }
-    }
-
-    fun registerWithEmail(
+    fun createProfile(
         displayName: String,
-        email: String,
-        password: String,
-        confirmPassword: String,
-        targetLanguage: String,
         dailyGoal: Int,
-        avatarColorIndex: Int
+        avatarBase64: String
     ) {
-        if (_authState.value.isLoading) return
-        if (password != confirmPassword) {
-            _authState.value = AuthUiState(errorMessage = "Die Passwörter stimmen nicht überein.")
-            return
-        }
+        if (_isCreatingProfile.value) return
         viewModelScope.launch {
-            _authState.value = AuthUiState(isLoading = true, errorMessage = null)
-            val result = repository.registerWithEmail(
+            _isCreatingProfile.value = true
+            repository.createProfileAndSeedStarterDecks(
                 displayName = displayName,
-                email = email,
-                password = password,
-                targetLanguage = targetLanguage,
+                email = initialGoogleEmail,
                 dailyGoal = dailyGoal,
-                avatarColorIndex = avatarColorIndex,
-                seedStarterDecks = true
-            )
-            when (result) {
-                is AuthResult.Success -> _authState.value = AuthUiState()
-                is AuthResult.Error -> _authState.value = AuthUiState(isLoading = false, errorMessage = result.message)
+                avatarBase64 = avatarBase64
+            ).onFailure { err ->
+                _uiMessage.value = err.localizedMessage ?: "Profil konnte nicht gespeichert werden."
             }
-        }
-    }
-
-    fun switchAccountWithPassword(
-        accountId: Long,
-        password: String,
-        onResult: (Boolean) -> Unit
-    ) {
-        viewModelScope.launch {
-            val valid = repository.verifyAccountPassword(accountId, password)
-            if (valid) {
-                repository.switchAccount(accountId)
-            }
-            onResult(valid)
-        }
-    }
-
-    fun updateAccountCredentials(
-        email: String,
-        currentPassword: String?,
-        newPassword: String,
-        confirmPassword: String,
-        onResult: (String?) -> Unit
-    ) {
-        val accountId = activeAccountId.value ?: return
-        if (newPassword != confirmPassword) {
-            onResult("Die neuen Passwörter stimmen nicht überein.")
-            return
-        }
-        viewModelScope.launch {
-            when (val result = repository.updateAccountCredentials(accountId, email, currentPassword, newPassword)) {
-                is AuthResult.Success -> onResult(null)
-                is AuthResult.Error -> onResult(result.message)
-            }
-        }
-    }
-
-    fun createAccount(
-        displayName: String,
-        handle: String,
-        targetLanguage: String,
-        dailyGoal: Int,
-        avatarColorIndex: Int,
-        onCreated: () -> Unit = {}
-    ) {
-        if (displayName.isBlank()) return
-        viewModelScope.launch {
-            repository.createAccount(
-                displayName = displayName,
-                handle = handle,
-                targetLanguage = targetLanguage,
-                dailyGoal = dailyGoal,
-                avatarColorIndex = avatarColorIndex,
-                seedStarterDecks = true
-            )
-            onCreated()
-        }
-    }
-
-    fun switchAccount(accountId: Long, onSwitched: () -> Unit = {}) {
-        viewModelScope.launch {
-            _authState.value = AuthUiState()
-            repository.switchAccount(accountId)
-            onSwitched()
-        }
-    }
-
-    fun signOutToSwitcher() {
-        viewModelScope.launch {
-            _authState.value = AuthUiState()
-            repository.signOutToSwitcher()
+            _isCreatingProfile.value = false
         }
     }
 
     fun updateActiveProfile(
         displayName: String,
-        targetLanguage: String,
         dailyGoal: Int,
-        avatarColorIndex: Int
+        avatarBase64: String
     ) {
-        val accountId = activeAccountId.value ?: return
         viewModelScope.launch {
-            repository.updateAccountProfile(
-                accountId = accountId,
+            repository.updateProfile(
                 displayName = displayName,
-                targetLanguage = targetLanguage,
                 dailyGoal = dailyGoal,
-                avatarColorIndex = avatarColorIndex
-            )
+                avatarBase64 = avatarBase64
+            ).onFailure { err ->
+                _uiMessage.value = err.localizedMessage ?: "Profil konnte nicht aktualisiert werden."
+            }
         }
     }
 
-    fun deleteActiveAccount() {
-        val accountId = activeAccountId.value ?: return
+    fun deleteActiveAccount(onDeleted: () -> Unit) {
         viewModelScope.launch {
-            repository.deleteAccount(accountId)
+            repository.deleteUserAccountData()
+                .onSuccess { onDeleted() }
+                .onFailure { err ->
+                    _uiMessage.value = err.localizedMessage ?: "Konto konnte nicht gelöscht werden."
+                }
         }
     }
 
     fun createDeck(
         title: String,
         description: String,
-        targetLanguage: String,
         accentColorIndex: Int
     ) {
-        val accountId = activeAccountId.value ?: return
         if (title.isBlank()) return
         viewModelScope.launch {
             repository.createDeck(
-                accountId = accountId,
                 title = title,
                 description = description,
-                targetLanguage = targetLanguage,
                 accentColorIndex = accentColorIndex
-            )
+            ).onFailure { err ->
+                _uiMessage.value = err.localizedMessage ?: "Deck konnte nicht erstellt werden."
+            }
         }
     }
 
-    fun deleteDeck(deckId: Long) {
+    fun deleteDeck(deckId: String) {
         viewModelScope.launch {
-            repository.deleteDeck(deckId)
+            repository.deleteDeck(deckId).onFailure { err ->
+                _uiMessage.value = err.localizedMessage ?: "Deck konnte nicht gelöscht werden."
+            }
         }
     }
 
     fun saveCard(
-        existingCard: VocabCardEntity? = null,
-        deckId: Long,
+        existingCard: VocabCard? = null,
+        deckId: String,
         word: String,
         translation: String,
         phonetic: String,
@@ -336,66 +269,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         exampleSentence: String,
         notes: String
     ) {
-        val accountId = activeAccountId.value ?: return
         if (word.isBlank() || translation.isBlank()) return
         viewModelScope.launch {
-            val entity = if (existingCard != null) {
-                existingCard.copy(
-                    word = word.trim(),
-                    translation = translation.trim(),
-                    phonetic = phonetic.trim(),
-                    partOfSpeech = partOfSpeech.trim(),
-                    exampleSentence = exampleSentence.trim(),
-                    notes = notes.trim()
-                )
-            } else {
-                VocabCardEntity(
-                    deckId = deckId,
-                    accountId = accountId,
-                    word = word.trim(),
-                    translation = translation.trim(),
-                    phonetic = phonetic.trim(),
-                    partOfSpeech = partOfSpeech.trim().ifEmpty { "Vokabel" },
-                    exampleSentence = exampleSentence.trim(),
-                    notes = notes.trim()
-                )
+            repository.upsertCard(
+                existingCard = existingCard,
+                deckId = deckId,
+                word = word,
+                translation = translation,
+                phonetic = phonetic,
+                partOfSpeech = partOfSpeech,
+                exampleSentence = exampleSentence,
+                notes = notes
+            ).onFailure { err ->
+                _uiMessage.value = err.localizedMessage ?: "Vokabel konnte nicht gespeichert werden."
             }
-            repository.upsertCard(entity)
         }
     }
 
-    fun deleteCard(cardId: Long) {
+    fun deleteCard(cardId: String) {
         viewModelScope.launch {
-            repository.deleteCard(cardId)
+            repository.deleteCard(cardId).onFailure { err ->
+                _uiMessage.value = err.localizedMessage ?: "Vokabel konnte nicht gelöscht werden."
+            }
         }
     }
 
-    fun startStudySession(deckId: Long?, deckTitle: String, targetLanguage: String) {
-        val accountId = activeAccountId.value ?: return
+    fun startStudySession(deckId: String?, deckTitle: String, targetLanguage: String) {
         viewModelScope.launch {
-            val due = if (deckId != null) {
-                val deckDue = repository.getDueCardsForDeck(deckId)
-                if (deckDue.isNotEmpty()) deckDue else repository.getCardsForDeckOnce(deckId)
+            val result = if (deckId != null) {
+                repository.getDueCardsForDeck(deckId)
             } else {
-                repository.getDueCardsForAccount(accountId)
+                repository.getDueCardsForAccount()
             }
-
-            if (due.isEmpty()) {
-                _studyState.value = StudySessionUiState(
-                    isActive = true,
-                    deckTitle = deckTitle,
-                    targetLanguage = targetLanguage,
-                    isEmpty = true
-                )
-            } else {
-                _studyState.value = StudySessionUiState(
-                    isActive = true,
-                    deckTitle = deckTitle,
-                    targetLanguage = targetLanguage,
-                    queue = due.take(20),
-                    currentIndex = 0,
-                    isFlipped = false
-                )
+            result.onSuccess { due ->
+                if (due.isEmpty()) {
+                    _studyState.value = StudySessionUiState(
+                        isActive = true,
+                        deckTitle = deckTitle,
+                        targetLanguage = targetLanguage,
+                        isEmpty = true
+                    )
+                } else {
+                    _studyState.value = StudySessionUiState(
+                        isActive = true,
+                        deckTitle = deckTitle,
+                        targetLanguage = targetLanguage,
+                        queue = due.take(20),
+                        currentIndex = 0,
+                        isFlipped = false
+                    )
+                }
+            }.onFailure { err ->
+                _uiMessage.value = err.localizedMessage ?: "Karten konnten nicht geladen werden."
             }
         }
     }
@@ -409,17 +334,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun rateStudyCard(rating: ReviewRating) {
         val current = _studyState.value
         val card = current.currentCard ?: return
-        val accountId = activeAccountId.value ?: return
 
         viewModelScope.launch {
-            val xp = repository.recordCardReview(card, rating)
+            val xp = repository.recordCardReview(card, rating).getOrElse {
+                when (rating) {
+                    ReviewRating.AGAIN -> 2
+                    ReviewRating.HARD -> 8
+                    ReviewRating.GOOD -> 12
+                    ReviewRating.EASY -> 16
+                }
+            }
             val wasCorrect = rating != ReviewRating.AGAIN
             val shouldRequeue = rating == ReviewRating.AGAIN && card.id !in current.requeuedIds
 
             val updatedQueue = if (shouldRequeue) {
                 current.queue + card.copy(
-                    repetitions = 0,
-                    intervalDays = 0
+                    repetitions = 0L,
+                    intervalDays = 0L
                 )
             } else {
                 current.queue
@@ -433,7 +364,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             if (finished) {
                 repository.completeStudySession(
-                    accountId = accountId,
                     deckTitle = current.deckTitle,
                     mode = "FLASHCARDS",
                     cardsReviewed = newReviewed,
@@ -455,45 +385,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun startQuiz(deckId: Long?, deckTitle: String, targetLanguage: String, mode: QuizMode) {
-        val accountId = activeAccountId.value ?: return
+    fun startQuiz(deckId: String?, deckTitle: String, targetLanguage: String, mode: QuizMode) {
         viewModelScope.launch {
-            val quizCards = repository.getQuizCards(accountId, deckId, 8)
-            if (quizCards.isEmpty()) {
+            repository.getQuizCardsAndPool(deckId, 8).onSuccess { (quizCards, pool) ->
+                if (quizCards.isEmpty()) {
+                    _quizState.value = QuizUiState(
+                        isActive = true,
+                        mode = mode,
+                        deckTitle = deckTitle,
+                        emptyMessage = "Dieses Deck enthält noch keine Vokabeln."
+                    )
+                    return@onSuccess
+                }
+
+                val allTranslations = pool.map { it.translation }.distinct()
+                val questions = quizCards.map { card ->
+                    val distractors = allTranslations
+                        .filter { !it.equals(card.translation, ignoreCase = true) }
+                        .shuffled()
+                        .take(3)
+                    val fallbackPool = listOf("Bewegung", "Nachricht", "Vertrauen", "Gelegenheit")
+                        .filter { fb -> !fb.equals(card.translation, ignoreCase = true) && fb !in distractors }
+                    val options = (listOf(card.translation) + distractors + fallbackPool)
+                        .distinct()
+                        .take(4)
+                        .shuffled()
+                    QuizQuestion(card = card, options = options)
+                }
+
                 _quizState.value = QuizUiState(
                     isActive = true,
                     mode = mode,
                     deckTitle = deckTitle,
-                    emptyMessage = "Dieses Deck enthält noch keine Vokabeln."
+                    targetLanguage = targetLanguage,
+                    questions = questions,
+                    currentIndex = 0
                 )
-                return@launch
+            }.onFailure { err ->
+                _uiMessage.value = err.localizedMessage ?: "Quiz konnte nicht gestartet werden."
             }
-
-            val pool = repository.getDistractorPool(accountId)
-            val allTranslations = pool.map { it.translation }.distinct()
-
-            val questions = quizCards.map { card ->
-                val distractors = allTranslations
-                    .filter { !it.equals(card.translation, ignoreCase = true) }
-                    .shuffled()
-                    .take(3)
-                val fallbackPool = listOf("Bewegung", "Nachricht", "Vertrauen", "Gelegenheit")
-                    .filter { fb -> !fb.equals(card.translation, ignoreCase = true) && fb !in distractors }
-                val options = (listOf(card.translation) + distractors + fallbackPool)
-                    .distinct()
-                    .take(4)
-                    .shuffled()
-                QuizQuestion(card = card, options = options)
-            }
-
-            _quizState.value = QuizUiState(
-                isActive = true,
-                mode = mode,
-                deckTitle = deckTitle,
-                targetLanguage = targetLanguage,
-                questions = questions,
-                currentIndex = 0
-            )
         }
     }
 
@@ -528,7 +458,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun applyQuizAnswer(
         state: QuizUiState,
-        card: VocabCardEntity,
+        card: VocabCard,
         correct: Boolean,
         selectedOption: String?
     ) {
@@ -558,18 +488,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val state = _quizState.value
         val nextIndex = state.currentIndex + 1
         if (nextIndex >= state.questions.size) {
-            val accountId = activeAccountId.value
-            if (accountId != null) {
-                viewModelScope.launch {
-                    repository.completeStudySession(
-                        accountId = accountId,
-                        deckTitle = state.deckTitle,
-                        mode = if (state.mode == QuizMode.MULTIPLE_CHOICE) "QUIZ_MC" else "QUIZ_WRITE",
-                        cardsReviewed = state.questions.size,
-                        correctCount = state.correctCount,
-                        xpEarned = state.xpEarned
-                    )
-                }
+            viewModelScope.launch {
+                repository.completeStudySession(
+                    deckTitle = state.deckTitle,
+                    mode = if (state.mode == QuizMode.MULTIPLE_CHOICE) "QUIZ_MC" else "QUIZ_WRITE",
+                    cardsReviewed = state.questions.size,
+                    correctCount = state.correctCount,
+                    xpEarned = state.xpEarned
+                )
             }
             _quizState.value = state.copy(isFinished = true)
         } else {
@@ -586,6 +512,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun resetQuiz() {
         _quizState.value = QuizUiState()
     }
+
+    private fun <T> Flow<T>.asUiState(fallbackError: String): StateFlow<UiState<T>> =
+        map<T, UiState<T>> { UiState.Success(it) }
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                val rootError = firestoreError ?: error
+                emit(UiState.Error(rootError.localizedMessage ?: fallbackError))
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = UiState.Loading
+            )
 
     override fun onCleared() {
         tts.shutdown()

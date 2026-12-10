@@ -62,8 +62,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.data.local.DeckEntity
-import com.example.data.local.VocabCardEntity
+import com.example.data.model.VocabCard
+import com.example.data.model.VocabDeck
 import com.example.ui.components.AsyncDrawableImage
 import com.example.ui.components.PartOfSpeechOptions
 
@@ -76,14 +76,14 @@ private enum class CardFilter(val label: String) {
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun DeckDetailScreen(
-    deck: DeckEntity?,
-    cards: List<VocabCardEntity>,
+    deck: VocabDeck?,
+    cards: List<VocabCard>,
     onBack: () -> Unit,
     onStartStudy: () -> Unit,
     onStartQuiz: () -> Unit,
     onSpeakWord: (String, String) -> Unit,
     onSaveCard: (
-        existingCard: VocabCardEntity?,
+        existingCard: VocabCard?,
         word: String,
         translation: String,
         phonetic: String,
@@ -91,12 +91,12 @@ fun DeckDetailScreen(
         exampleSentence: String,
         notes: String
     ) -> Unit,
-    onDeleteCard: (Long) -> Unit,
+    onDeleteCard: (String) -> Unit,
     onDeleteDeck: () -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(CardFilter.ALL) }
-    var editingCard by remember { mutableStateOf<VocabCardEntity?>(null) }
+    var editingCard by remember { mutableStateOf<VocabCard?>(null) }
     var showCardSheet by remember { mutableStateOf(false) }
     var showDeleteDeckConfirm by remember { mutableStateOf(false) }
 
@@ -109,7 +109,7 @@ fun DeckDetailScreen(
             val matchesFilter = when (filter) {
                 CardFilter.ALL -> true
                 CardFilter.DUE -> card.nextReviewAt <= now
-                CardFilter.MASTERED -> card.isMastered
+                CardFilter.MASTERED -> card.isMastered()
             }
             matchesQuery && matchesFilter
         }
@@ -199,7 +199,7 @@ fun DeckDetailScreen(
                         ) {
                             if (!deck?.description.isNullOrBlank()) {
                                 Text(
-                                    text = deck?.description.orEmpty(),
+                                    text = deck.description,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

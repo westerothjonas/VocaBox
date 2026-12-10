@@ -11,8 +11,6 @@
     <string name="cd_add">Hinzufügen</string>
     <string name="cd_delete">Löschen</string>
     <string name="cd_edit">Bearbeiten</string>
-    <string name="cd_switch_account">Konto wechseln</string>
-    <string name="cd_toggle_password_visibility">Passwort anzeigen oder verbergen</string>
-    <string name="firebase_pending_title">Konto-Modus (Lokal &amp; Geschützt)</string>
-    <string name="firebase_pending_desc">Deine Anmeldung mit E-Mail und Passwort sowie alle Vokabel-Decks werden sicher lokal auf dem Gerät gespeichert. Für Cloud-Synchronisierung mit E-Mail/Passwort aktiviere den E-Mail-Provider in der Firebase Console.</string>
+    <string name="cd_profile_photo">Profilbild</string>
+    <string name="cd_google_logo">Google-Anmeldung</string>
 </resources>

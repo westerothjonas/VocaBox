@@ -3,23 +3,26 @@ package com.example
 import android.content.Context
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextInput
-import androidx.room.Room
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
-import com.example.data.local.UserPreferencesDataStore
-import com.example.data.local.VocabDatabase
-import com.example.data.repository.AuthResult
-import com.example.data.repository.LocalRoomVocabRepository
-import com.example.util.PasswordHasher
-import kotlinx.coroutines.test.runTest
+import com.example.data.model.UserProfile
+import com.example.data.model.VocabCard
+import com.example.data.model.VocabDeck
+import com.example.domain.ReviewRating
+import com.example.domain.SpacedRepetitionEngine
+import com.example.domain.StarterDeckSeeder
+import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.RuleChain
+import org.junit.rules.TestRule
 import org.junit.runner.RunWith
+import org.junit.runners.model.Statement
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
@@ -27,81 +30,92 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36])
 class ExampleRobolectricTest {
 
+    private val composeRule = createAndroidComposeRule<MainActivity>()
+
+    private val firebaseInitRule = TestRule { base, _ ->
+        object : Statement() {
+            override fun evaluate() {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                if (FirebaseApp.getApps(context).isEmpty()) {
+                    val options = FirebaseOptions.fromResource(context)
+                        ?: FirebaseOptions.Builder()
+                            .setApplicationId("1:510453303974:android:62fc384016f351e0768267")
+                            .setApiKey("test-api-key")
+                            .setProjectId("vocabox-8af93")
+                            .build()
+                    FirebaseApp.initializeApp(context, options)
+                }
+                base.evaluate()
+            }
+        }
+    }
+
     @get:Rule
-    val composeRule = createAndroidComposeRule<MainActivity>()
+    val ruleChain: RuleChain = RuleChain.outerRule(firebaseInitRule).around(composeRule)
 
     @Test
-    fun `read string from context`() {
+    fun `read string and firestore database id from context`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val appName = context.getString(R.string.app_name)
-        assertEquals("VocaBox", appName)
+        assertEquals("VocaBox", context.getString(R.string.app_name))
+        assertTrue(context.getString(R.string.firestore_database_id).isNotBlank())
     }
 
     @Test
-    fun `password hasher uses unique salts and verifies correctly`() {
-        val first = PasswordHasher.hash("Geheim123")
-        val second = PasswordHasher.hash("Geheim123")
-        assertNotEquals(first.saltBase64, second.saltBase64)
-        assertNotEquals(first.hashBase64, second.hashBase64)
-        assertTrue(PasswordHasher.verify("Geheim123", first.hashBase64, first.saltBase64))
-        assertFalse(PasswordHasher.verify("Falsch123", first.hashBase64, first.saltBase64))
-        assertTrue(PasswordHasher.isValidEmail("jonas@example.de"))
-        assertFalse(PasswordHasher.isValidEmail("keine-email"))
+    fun `starter decks strictly target english and match firestore rules schema`() {
+        val decks = StarterDeckSeeder.getStarterDecks()
+        assertTrue(decks.isNotEmpty())
+        decks.forEach { seed ->
+            val deckPayload = StarterDeckSeeder.toDeckPayload("user-123", seed)
+            assertEquals("Englisch", deckPayload["targetLanguage"])
+            assertEquals("Deutsch", deckPayload["sourceLanguage"])
+            assertFalse(deckPayload.containsKey("id"))
+            seed.cards.forEach { card ->
+                val cardPayload = StarterDeckSeeder.toCardPayload("user-123", "deck-1", card)
+                assertEquals("user-123", cardPayload["userId"])
+                assertEquals("deck-1", cardPayload["deckId"])
+                assertFalse(cardPayload.containsKey("id"))
+                assertFalse(cardPayload.containsKey("mastered"))
+                assertFalse(cardPayload.containsKey("isMastered"))
+            }
+        }
     }
 
     @Test
-    fun `repository register and login with email and password`() = runTest {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val db = Room.inMemoryDatabaseBuilder(context, VocabDatabase::class.java)
-            .allowMainThreadQueries()
-            .build()
-        val repo = LocalRoomVocabRepository(db.vocabDao(), UserPreferencesDataStore(context))
+    fun `spaced repetition updates VocabCard mastery and defaults`() {
+        val profile = UserProfile()
+        val deck = VocabDeck()
+        assertEquals("Englisch", profile.targetLanguage)
+        assertEquals("Englisch", deck.targetLanguage)
 
-        val regResult = repo.registerWithEmail(
-            displayName = "Jonas",
-            email = "Jonas@Example.de",
-            password = "secret123",
-            targetLanguage = "Englisch",
-            dailyGoal = 15,
-            avatarColorIndex = 0,
-            seedStarterDecks = false
-        )
-        assertTrue(regResult is AuthResult.Success)
+        var card = VocabCard(id = "c1", userId = "u1", deckId = "d1", word = "feasible", translation = "machbar")
+        assertFalse(card.isMastered())
 
-        val duplicateResult = repo.registerWithEmail(
-            displayName = "Jonas 2",
-            email = "jonas@example.de",
-            password = "secret123",
-            targetLanguage = "Englisch",
-            dailyGoal = 15,
-            avatarColorIndex = 0,
-            seedStarterDecks = false
-        )
-        assertTrue(duplicateResult is AuthResult.Error)
+        card = SpacedRepetitionEngine.evaluate(card, ReviewRating.GOOD, nowMillis = 1_000L).updatedCard
+        assertEquals(1L, card.repetitions)
+        assertEquals(1L, card.intervalDays)
+        assertFalse(card.isMastered())
 
-        val wrongPwResult = repo.loginWithEmail("jonas@example.de", "wrongpass")
-        assertTrue(wrongPwResult is AuthResult.Error)
+        card = SpacedRepetitionEngine.evaluate(card, ReviewRating.GOOD, nowMillis = 2_000L).updatedCard
+        assertEquals(2L, card.repetitions)
+        assertEquals(6L, card.intervalDays)
+        assertFalse(card.isMastered())
 
-        val loginResult = repo.loginWithEmail("jonas@example.de", "secret123")
-        assertTrue(loginResult is AuthResult.Success)
-        db.close()
+        card = SpacedRepetitionEngine.evaluate(card, ReviewRating.GOOD, nowMillis = 3_000L).updatedCard
+        assertEquals(3L, card.repetitions)
+        assertTrue(card.intervalDays >= 6L)
+        assertTrue(card.isMastered())
     }
 
     @Test
-    fun `launch MainActivity renders email registration and login tabs`() {
+    fun `launch MainActivity renders Google Sign-In screen`() {
         composeRule.waitUntil(timeoutMillis = 5_000) {
             runCatching {
-                composeRule.onNodeWithTag("auth_tab_register").assertExists()
+                composeRule.onNodeWithTag("google_sign_in_button").assertExists()
                 true
             }.getOrDefault(false)
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("register_email_input").assertExists()
-        composeRule.onNodeWithTag("register_password_input").assertExists()
-        composeRule.onNodeWithTag("auth_tab_login").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("login_email_input").performTextInput("test@example.de")
-        composeRule.onNodeWithTag("login_password_input").assertExists()
-        composeRule.onNodeWithTag("login_submit_button").assertExists()
+        composeRule.onNodeWithText("Englisch lernen & sichern").assertExists()
+        composeRule.onNodeWithTag("google_sign_in_button").performScrollTo().assertExists()
     }
 }
